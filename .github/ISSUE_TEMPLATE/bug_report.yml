@@ -1,0 +1,81 @@
+name: Bug report
+description: Report a reproducible bug in an official HyperFlow release
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Fill out every required field. Incomplete reports, spam, or questions already answered in the [Wiki](https://github.com/kerneldroid/HyperFlow/wiki) will be closed without response.
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Pre-flight checklist
+      options:
+        - label: I am using an official release APK from GitHub Releases (not a third-party repack).
+          required: true
+        - label: I checked the [Wiki](https://github.com/kerneldroid/HyperFlow/wiki) and existing issues first.
+          required: true
+        - label: I enabled Restricted Settings, Accessibility, Autostart, and disabled battery restrictions for HyperFlow.
+          required: true
+
+  - type: input
+    id: app_version
+    attributes:
+      label: HyperFlow version
+      placeholder: "e.g. v1.8.3 (12)"
+    validations:
+      required: true
+
+  - type: input
+    id: device_rom
+    attributes:
+      label: Device model, HyperOS version, and Android version
+      placeholder: "e.g. POCO F7 Pro (2511FPC34G), HyperOS 3.0.4 Global, Android 16"
+    validations:
+      required: true
+
+  - type: input
+    id: launcher
+    attributes:
+      label: Third-party launcher & privilege backend
+      placeholder: "e.g. Lawnchair 15 + Nightzuku / Shizuku / ADB WRITE_SECURE_SETTINGS"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Active HyperFlow mode
+      options:
+        - Edge gestures (Gestural inset 24dp)
+        - Edge gestures (Hidden bar 0dp)
+        - Redirect (keep system gestures)
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open...
+        2. Swipe...
+        3. Observe...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected_actual
+    attributes:
+      label: Expected vs. actual behavior
+      placeholder: "Describe clearly what you expected and what actually happened."
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logcat / screenshots (optional, required for crashes)
+      placeholder: "Paste stack traces or attach screenshots."

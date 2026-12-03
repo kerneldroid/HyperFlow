@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Upper minimalist flow arc -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M37,48.5L51.2,35.6C52.8,34.15 55.2,34.15 56.8,35.6L71,48.5"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="6.2" />
+    <!-- Lower subtle flow arc -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M43,60.5L51.8,52.6C53.05,51.48 54.95,51.48 56.2,52.6L65,60.5"
+        android:strokeColor="#B8FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="5.4" />
+    <!-- HyperOS bottom gesture pill -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M39.5,69.5L68.5,69.5A2.75,2.75 0,0 1,71.25 72.25A2.75,2.75 0,0 1,68.5 75L39.5,75A2.75,2.75 0,0 1,36.75 72.25A2.75,2.75 0,0 1,39.5 69.5Z" />
+</vector>

@@ -1,0 +1,196 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- App -->
+    <string name="app_name">HyperFlow</string>
+
+    <!-- Accessibility & Tile -->
+    <string name="accessibility_service_label">HyperFlow</string>
+    <string name="accessibility_service_description">Handles launcher redirection and edge navigation gestures on HyperOS without reading screen content.</string>
+    <string name="tile_label">HyperFlow</string>
+    <string name="tile_state_active">On</string>
+    <string name="tile_state_paused">Off</string>
+    <string name="tile_state_setup">Setup</string>
+
+    <!-- Notifications -->
+    <string name="notification_channel_status">Service Status</string>
+    <string name="notification_channel_status_desc">Notifies if Accessibility is turned off after reboot</string>
+    <string name="notification_accessibility_off_title">HyperFlow accessibility is off</string>
+    <string name="notification_accessibility_off_body">Tap to re-enable in Accessibility settings.</string>
+    <string name="notification_channel_keepalive">Gesture Service</string>
+    <string name="notification_keepalive_title">HyperFlow gestures active</string>
+    <string name="notification_keepalive_body">Keeps edge navigation responsive in background</string>
+
+    <!-- Bottom Tabs -->
+    <string name="tab_launcher">Launcher</string>
+    <string name="tab_settings">Settings</string>
+
+    <!-- Status Card -->
+    <string name="status_active">Active</string>
+    <string name="status_paused">Paused</string>
+    <string name="status_accessibility_off">Accessibility off</string>
+    <string name="status_redirect_to">Redirecting to %1$s</string>
+    <string name="status_pick_launcher">Select a launcher below</string>
+    <string name="status_edge_active">Edge gestures enabled</string>
+    <string name="status_enable_hint">Turn on HyperFlow in Accessibility settings</string>
+    <string name="action_enable_accessibility">Enable Accessibility</string>
+    <string name="master_switch_title">Enable</string>
+
+    <!-- Launcher & Mode -->
+    <string name="section_launcher">Launcher</string>
+    <string name="launcher_picker_title">Target launcher</string>
+    <string name="launcher_none_selected">None</string>
+    <string name="launcher_none_installed">No third-party launchers found</string>
+    <string name="launcher_open_default_title">Default Home app</string>
+    <string name="launcher_open_default_summary">Current: %1$s</string>
+    <string name="launcher_unknown">Unknown</string>
+    <string name="launcher_open_now">Open launcher</string>
+
+    <string name="mode_title">Mode</string>
+    <string name="mode_option_redirect">Redirect (keep system gestures)</string>
+    <string name="mode_option_edge">Edge gestures (custom default)</string>
+    <string name="mode_redirect_summary">Keep stock launcher as default. Home opens your chosen launcher.</string>
+    <string name="mode_edge_summary">Set your launcher as default and use edge gestures.</string>
+
+    <!-- Redirect Mode Controls -->
+    <string name="section_redirect">Redirect options</string>
+    <string name="redirect_unlock_title">Open on unlock</string>
+    <string name="redirect_unlock_summary">Open target launcher after unlocking screen</string>
+    <string name="redirect_recents_title">Recents guard</string>
+    <string name="redirect_recents_summary">Skip redirect while Recents or dialogs are open</string>
+    <string name="redirect_delay_title">Delay</string>
+    <string name="redirect_delay_value">%1$d ms</string>
+
+    <!-- Edge Mode: Navigation Bar -->
+    <string name="section_nav_bar">Navigation bar</string>
+    <string name="nav_strategy_title">Bar mode</string>
+    <string name="nav_strategy_aosp_inset">Gestural inset (24dp, single bar)</string>
+    <string name="nav_strategy_fsg_zero">Hidden bar (0dp inset)</string>
+    <string name="nav_strategy_aosp_summary">Keeps 24dp bottom padding in apps without 3 buttons and without duplicate pill</string>
+    <string name="nav_strategy_fsg_summary">Removes system navigation bar completely via force_fsg_nav_bar=1</string>
+    <string name="nav_strategy_aosp_note">Note: in 24dp mode, HyperOS SystemUI displays a thin system gesture handle at the bottom so apps keep proper bottom padding. This is expected system behavior, not a bug. Switch to Hidden bar (0dp inset) to remove it completely.</string>
+    <string name="nav_auto_hide_title">Auto-reapply on reset</string>
+    <string name="nav_auto_hide_summary">Re-apply navigation mode if HyperOS resets it</string>
+    <string name="nav_hide_pill_title">Hide system pill</string>
+    <string name="nav_hide_pill_summary">Set hide_gesture_line=1 in hidden bar mode</string>
+    <string name="nav_apply_now">Apply now</string>
+    <string name="nav_restore_buttons">Restore buttons</string>
+    <string name="nav_need_priv_title">Permission required</string>
+    <string name="nav_need_priv_summary">Grant WRITE_SECURE_SETTINGS via ADB or authorize %1$s</string>
+    <string name="nav_result_ok">Navigation mode applied</string>
+    <string name="nav_result_restored">3-button bar restored</string>
+    <string name="nav_result_no_priv">Grant ADB permission or authorize %1$s first</string>
+    <string name="nav_result_failed">Write failed (%1$s)</string>
+
+    <!-- Edge Mode: Circle to Search -->
+    <string name="section_cts">Circle to Search</string>
+    <string name="cts_enable_title">Circle to Search</string>
+    <string name="cts_enable_summary">Trigger Pixel-style Circle to Search from a gesture</string>
+    <string name="cts_binding_title">Trigger gesture</string>
+    <string name="cts_binding_bottom_hold">Bottom center hold (Pixel)</string>
+    <string name="cts_binding_corner_swipe">Bottom corner diagonal swipe</string>
+    <string name="cts_binding_side_hold">Side edge swipe &amp; hold</string>
+    <string name="cts_status_ready_system">Ready (system Circle to Search detected)</string>
+    <string name="cts_status_ready_google">Ready (Google Assistant detected)</string>
+    <string name="cts_status_ready_helper">Ready (MiCTS helper detected)</string>
+    <string name="cts_status_need_assistant">Set Google as default digital assistant</string>
+    <string name="cts_status_no_google">Google app not installed</string>
+    <string name="cts_status_unsupported">Circle to Search not available on this device</string>
+    <string name="cts_assistant_settings_title">Default digital assistant</string>
+    <string name="cts_assistant_settings_summary">Select Google so Circle to Search can launch</string>
+    <string name="cts_test_now">Test Circle to Search</string>
+    <string name="cts_test_via_helper">Triggered via MiCTS helper</string>
+    <string name="cts_test_via_system">Triggered via system Contextual Search</string>
+    <string name="cts_test_via_vis">Triggered via VoiceInteractionService (Circle to Search)</string>
+    <string name="cts_test_via_assist">Triggered via Assist intent</string>
+    <string name="cts_test_unavailable">Google app not installed or assistant unavailable</string>
+
+    <!-- Edge Mode: Gestures -->
+    <string name="section_gestures">Gestures</string>
+    <string name="edge_left_back_title">Left edge back</string>
+    <string name="edge_right_back_title">Right edge back</string>
+    <string name="edge_side_hold_recents_title">Side edge hold for Recents</string>
+    <string name="edge_side_hold_recents_summary">Swipe in from left or right edge and hold briefly to open Recents</string>
+    <string name="edge_bottom_nav_title">Bottom edge (Home &amp; Recents)</string>
+    <string name="edge_quick_switch_title">Bottom horizontal app switch</string>
+    <string name="edge_landscape_guard_title">Landscape double-swipe</string>
+    <string name="edge_haptics_title">Haptic feedback</string>
+    <string name="edge_visual_pill_title">Side back indicator</string>
+    <string name="edge_bottom_pill_title">Custom bottom pill</string>
+    <string name="edge_bottom_pill_summary">Shown only when system bar is hidden (prevents double bar)</string>
+    <string name="edge_highlight_zones_title">Highlight touch zones</string>
+    <string name="landscape_swipe_again_hint">Swipe again to go Home</string>
+
+    <!-- Edge Mode: Geometry -->
+    <string name="section_geometry">Touch zones</string>
+    <string name="geometry_edge_width_title">Side width</string>
+    <string name="geometry_side_bottom_offset_title">Side bottom margin</string>
+    <string name="geometry_bottom_height_title">Bottom height</string>
+    <string name="geometry_swipe_threshold_title">Swipe distance</string>
+    <string name="geometry_dp_value">%1$d dp</string>
+
+    <!-- Settings Tab -->
+    <string name="section_system_setup">System setup</string>
+    <string name="setup_accessibility_title">Accessibility service</string>
+    <string name="setup_on">On</string>
+    <string name="setup_off">Off</string>
+    <string name="setup_restricted_title">Restricted settings</string>
+    <string name="setup_restricted_summary">Open App info, top-right menu, Allow restricted settings</string>
+    <string name="setup_battery_title">Battery</string>
+    <string name="setup_battery_ok">Unrestricted</string>
+    <string name="setup_battery_needed">Tap to remove restrictions</string>
+    <string name="setup_autostart_title">Autostart</string>
+    <string name="setup_autostart_summary">Keep active after reboot</string>
+    <string name="nav_keyboard_gap_title">Keyboard gap fix (%1$s)</string>
+    <string name="nav_keyboard_gap_summary">Disable gesture line overlay for user 0</string>
+
+    <string name="section_permissions">Permissions &amp; status</string>
+    <string name="adb_grant_title">Copy ADB command</string>
+    <string name="adb_grant_summary">Grants WRITE_SECURE_SETTINGS without %1$s</string>
+    <string name="adb_command_copied">ADB command copied</string>
+    <string name="adb_clip_label">HyperFlow ADB command</string>
+    <string name="backend_ready">Authorized</string>
+    <string name="backend_need_perm">Tap to authorize</string>
+    <string name="backend_not_running">Not running</string>
+    <string name="backend_not_available_toast">%1$s is not running</string>
+
+    <string name="diag_default_home">Default Home</string>
+    <string name="diag_force_fsg">force_fsg_nav_bar</string>
+    <string name="diag_nav_mode">navigation_mode</string>
+    <string name="diag_write_secure">WRITE_SECURE_SETTINGS</string>
+    <string name="diag_value_enabled">1</string>
+    <string name="diag_value_disabled">0</string>
+    <string name="diag_value_unset">Unset</string>
+    <string name="diag_nav_mode_buttons">0 (Buttons)</string>
+    <string name="diag_nav_mode_two_button">1 (2-Button)</string>
+    <string name="diag_nav_mode_gestural">2 (Gestures)</string>
+    <string name="diag_granted">Granted</string>
+    <string name="diag_not_granted">Not granted</string>
+    <string name="diag_refresh">Refresh</string>
+
+    <!-- Appearance & About -->
+    <string name="section_appearance">Appearance</string>
+    <string name="theme_mode_title">Theme</string>
+    <string name="theme_monet_system">Dynamic (System)</string>
+    <string name="theme_monet_light">Dynamic (Light)</string>
+    <string name="theme_monet_dark">Dynamic (Dark)</string>
+    <string name="theme_system">System</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_dark">Dark</string>
+
+    <string name="language_title">Language</string>
+    <string name="language_system">System default</string>
+    <string name="language_english">English</string>
+    <string name="language_russian">Russian (Русский)</string>
+    <string name="language_chinese">Chinese (简体中文)</string>
+
+    <string name="about_title">About</string>
+    <string name="about_summary">v%1$s (%2$d)</string>
+    <string name="about_description">Gesture navigation and third-party launcher helper for HyperOS 3+ without root.</string>
+    <string name="about_author_title">Developer</string>
+    <string name="about_author_value">kerneldroid</string>
+    <string name="about_ui_title">Interface</string>
+    <string name="about_ui_value">MIUIX (Dynamic Colors)</string>
+    <string name="about_backend_title">Privilege backend</string>
+    <string name="about_license_title">License</string>
+    <string name="about_license_value">Apache-2.0</string>
+</resources>

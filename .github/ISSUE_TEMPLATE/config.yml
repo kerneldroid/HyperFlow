@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: HyperFlow Wiki (Setup & Troubleshooting)
+    url: https://github.com/kerneldroid/HyperFlow/wiki
+    about: Read setup guides and known HyperOS behaviors before opening an issue.
+  - name: Security Vulnerability Report
+    url: https://github.com/kerneldroid/HyperFlow/security/advisories/new
+    about: Report security issues privately instead of opening a public issue.

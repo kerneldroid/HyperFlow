@@ -1,0 +1,35 @@
+name: Feature request
+description: Propose a focused, zero-root improvement for HyperFlow
+title: "[Feature]: "
+labels: ["enhancement", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        HyperFlow is strictly zero-root and scoped to HyperOS 3+ launcher and gesture navigation. Requests requiring root/LSPosed or unrelated system tweaks will be closed.
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Requirements
+      options:
+        - label: This feature does not require root, Magisk, or LSPosed.
+          required: true
+        - label: I searched existing issues and the Wiki to confirm this is not already supported or requested.
+          required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem statement
+      placeholder: "What concrete HyperOS launcher or gesture limitation does this solve?"
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      placeholder: "Describe the exact expected UX or technical mechanism."
+    validations:
+      required: true

@@ -1,0 +1,144 @@
+package io.github.kerneldroid.hyperflow.shizuku
+
+import android.content.ComponentName
+import android.content.Context
+import android.content.ServiceConnection
+import android.content.pm.PackageManager
+import android.os.IBinder
+import io.github.kerneldroid.hyperflow.BuildConfig
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
+import rikka.shizuku.Shizuku
+
+enum class ShizukuStatus {
+    NOT_RUNNING,
+    PERMISSION_REQUIRED,
+    AUTHORIZED
+}
+
+object ShizukuNavController {
+    const val REQUEST_CODE_SHIZUKU = 9031
+
+    private val bindMutex = Mutex()
+
+    @Volatile
+    private var shellService: INavShellService? = null
+
+    @Volatile
+    private var pendingBind: CompletableDeferred<INavShellService?>? = null
+
+    private val connection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
+            val binder = if (service != null && service.pingBinder()) {
+                INavShellService.Stub.asInterface(service)
+            } else {
+                null
+            }
+            shellService = binder
+            pendingBind?.complete(binder)
+            pendingBind = null
+        }
+
+        override fun onServiceDisconnected(name: ComponentName?) {
+            shellService = null
+        }
+    }
+
+    fun getStatus(): ShizukuStatus {
+        return try {
+            if (!Shizuku.pingBinder()) return ShizukuStatus.NOT_RUNNING
+            if (Shizuku.isPreV11()) return ShizukuStatus.NOT_RUNNING
+            if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) {
+                ShizukuStatus.AUTHORIZED
+            } else {
+                ShizukuStatus.PERMISSION_REQUIRED
+            }
+        } catch (_: Throwable) {
+            ShizukuStatus.NOT_RUNNING
+        }
+    }
+
+    fun requestPermission(): Boolean {
+        return try {
+            if (!Shizuku.pingBinder() || Shizuku.isPreV11()) return false
+            if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) return true
+            Shizuku.requestPermission(REQUEST_CODE_SHIZUKU)
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private suspend fun getOrBindService(context: Context): INavShellService? {
+        val current = shellService
+        if (current != null && current.asBinder().pingBinder()) {
+            return current
+        }
+        if (getStatus() != ShizukuStatus.AUTHORIZED) return null
+
+        val deferred = bindMutex.withLock {
+            val rechecked = shellService
+            if (rechecked != null && rechecked.asBinder().pingBinder()) {
+                return rechecked
+            }
+            val inFlight = pendingBind
+            if (inFlight != null && inFlight.isActive) {
+                inFlight
+            } else {
+                val created = CompletableDeferred<INavShellService?>()
+                pendingBind = created
+                val args = Shizuku.UserServiceArgs(
+                    ComponentName(context.packageName, NavShellUserService::class.java.name)
+                )
+                    .daemon(false)
+                    .processNameSuffix("navshell")
+                    .debuggable(BuildConfig.DEBUG)
+                    .version(BuildConfig.VERSION_CODE)
+
+                try {
+                    Shizuku.bindUserService(args, connection)
+                } catch (_: Throwable) {
+                    pendingBind = null
+                    created.complete(null)
+                }
+                created
+            }
+        }
+
+        return try {
+            withTimeoutOrNull(4000L) { deferred.await() }
+        } finally {
+            bindMutex.withLock {
+                if (pendingBind === deferred) {
+                    pendingBind = null
+                }
+            }
+        }
+    }
+
+    suspend fun runShellCommand(context: Context, command: String): Result<String> {
+        val service = getOrBindService(context)
+            ?: return Result.failure(IllegalStateException("shell_unavailable"))
+        return try {
+            val output = service.runCommandWithOutput(command)
+            Result.success(output)
+        } catch (t: Throwable) {
+            shellService = null
+            Result.failure(t)
+        }
+    }
+
+    suspend fun runShellExitCode(context: Context, command: String): Result<Int> {
+        val service = getOrBindService(context)
+            ?: return Result.failure(IllegalStateException("shell_unavailable"))
+        return try {
+            val code = service.runCommand(command)
+            Result.success(code)
+        } catch (t: Throwable) {
+            shellService = null
+            Result.failure(t)
+        }
+    }
+}
