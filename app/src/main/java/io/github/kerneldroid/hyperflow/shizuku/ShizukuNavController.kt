@@ -20,11 +20,15 @@ enum class ShizukuStatus {
 
 object ShizukuNavController {
     const val REQUEST_CODE_SHIZUKU = 9031
+    private const val USER_SERVICE_PROTOCOL_VERSION = 1306
 
     private val bindMutex = Mutex()
 
     @Volatile
     private var shellService: INavShellService? = null
+
+    @Volatile
+    private var lastBoundArgs: Shizuku.UserServiceArgs? = null
 
     @Volatile
     private var pendingBind: CompletableDeferred<INavShellService?>? = null
@@ -92,10 +96,12 @@ object ShizukuNavController {
                 val args = Shizuku.UserServiceArgs(
                     ComponentName(context.packageName, NavShellUserService::class.java.name)
                 )
+                    .tag("hyperflow_navshell")
                     .daemon(false)
                     .processNameSuffix("navshell")
                     .debuggable(BuildConfig.DEBUG)
-                    .version(BuildConfig.VERSION_CODE)
+                    .version(USER_SERVICE_PROTOCOL_VERSION)
+                lastBoundArgs = args
 
                 try {
                     Shizuku.bindUserService(args, connection)
@@ -115,6 +121,18 @@ object ShizukuNavController {
                     pendingBind = null
                 }
             }
+        }
+    }
+
+    fun terminateStaleService() {
+        val current = shellService
+        val args = lastBoundArgs
+        shellService = null
+        if (current != null) {
+            runCatching { current.destroy() }
+        }
+        if (args != null) {
+            runCatching { Shizuku.unbindUserService(args, connection, true) }
         }
     }
 
@@ -139,6 +157,68 @@ object ShizukuNavController {
         } catch (t: Throwable) {
             shellService = null
             Result.failure(t)
+        }
+    }
+
+    suspend fun supportsRemoteTransitions(context: Context): Boolean {
+        val service = getOrBindService(context) ?: return false
+        return try {
+            service.supportsRemoteTransitions()
+        } catch (_: Throwable) {
+            shellService = null
+            false
+        }
+    }
+
+    suspend fun launchHomeWithTransition(
+        context: Context,
+        targetLauncherPackage: String,
+        targetX: Float,
+        targetY: Float,
+        targetW: Float,
+        targetH: Float,
+        durationMs: Int,
+        cornerRadiusPx: Float,
+        styleId: Int
+    ): Boolean {
+        val service = getOrBindService(context) ?: return false
+        return try {
+            service.launchHomeWithTransition(
+                targetLauncherPackage,
+                targetX,
+                targetY,
+                targetW,
+                targetH,
+                durationMs,
+                cornerRadiusPx,
+                styleId
+            )
+        } catch (_: Throwable) {
+            shellService = null
+            false
+        }
+    }
+
+    suspend fun launchPackageWithTransition(
+        context: Context,
+        packageName: String,
+        slideDirection: Int,
+        durationMs: Int,
+        cornerRadiusPx: Float,
+        styleId: Int
+    ): Boolean {
+        val service = getOrBindService(context) ?: return false
+        return try {
+            service.launchPackageWithTransition(
+                packageName,
+                slideDirection,
+                durationMs,
+                cornerRadiusPx,
+                styleId
+            )
+        } catch (_: Throwable) {
+            shellService = null
+            false
         }
     }
 }

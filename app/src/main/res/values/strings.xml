@@ -212,4 +212,47 @@
     <string name="badge_inset_0">0dp</string>
     <string name="badge_on">On</string>
     <string name="badge_off">Off</string>
+
+    <!-- Window Animations -->
+    <string name="subpage_animations_title">Window animations</string>
+    <string name="subpage_animations_summary">Shell RemoteTransition close-to-icon, app switch slides, system scales</string>
+    <string name="section_anim_engine">Shell Transition Engine</string>
+    <string name="section_anim_gestures">Gesture window animations</string>
+    <string name="section_anim_scales">System animation scales</string>
+    <string name="anim_engine_ready">Ready via %1$s (Android 14+)</string>
+    <string name="anim_engine_need_shizuku">Requires %1$s authorization</string>
+    <string name="anim_engine_unsupported">Requires Android 14 or newer</string>
+    <string name="anim_engine_master_title">Enable Shell RemoteTransition</string>
+    <string name="anim_engine_master_summary">Hardware 120Hz SurfaceControl window animations via UID 2000 without root</string>
+    <string name="anim_home_close_title">Home close animation</string>
+    <string name="anim_home_close_summary">Smoothly shrink and fade closing app window when swiping Home</string>
+    <string name="anim_icon_return_title">Close-to-icon target tracking</string>
+    <string name="anim_icon_return_summary">Track tapped launcher icons so apps collapse back into their icon position</string>
+    <string name="anim_quick_switch_title">App-to-app slide transition</string>
+    <string name="anim_quick_switch_summary">Animate live app windows sliding horizontally on bottom-pill switch</string>
+    <string name="anim_style_title">Motion curve</string>
+    <string name="anim_style_hyper_spring">HyperOS Spring</string>
+    <string name="anim_style_ios_fluid">Fluid Exponential</string>
+    <string name="anim_style_snappy_pixel">Snappy Pixel</string>
+    <string name="anim_duration_title">Animation duration</string>
+    <string name="anim_duration_value">%1$d ms</string>
+    <string name="anim_corner_radius_title">Window card corner radius</string>
+    <string name="anim_corner_radius_value">%1$d dp</string>
+    <string name="anim_scale_window_title">Window animation scale</string>
+    <string name="anim_scale_transition_title">Transition animation scale</string>
+    <string name="anim_scale_animator_title">Animator duration scale</string>
+    <string name="anim_scale_off">Off (0x)</string>
+    <string name="anim_scale_value">%1$sx</string>
+
+
+    <!-- Safety & Stock Launcher Adaptation -->
+    <string name="auto_adapt_stock_title">Auto-adapt to stock launcher</string>
+    <string name="auto_adapt_stock_summary">Detect any OEM system launcher and act as a lightweight companion without duplicating native gestures</string>
+    <string name="section_safety_control">Safety &amp; control</string>
+    <string name="safety_status_healthy">Healthy — automatic crash rollback armed</string>
+    <string name="safety_status_safe_mode">Safe Mode active — gestures paused and system nav protected</string>
+    <string name="safety_reset_safe_mode">Exit Safe Mode</string>
+    <string name="safety_emergency_restore">Restore system navigation now</string>
+    <string name="safety_last_error">Last recorded fault</string>
+
 </resources>

@@ -212,4 +212,47 @@
     <string name="badge_inset_0">0dp</string>
     <string name="badge_on">Вкл.</string>
     <string name="badge_off">Выкл.</string>
+
+    <!-- Анимации окон -->
+    <string name="subpage_animations_title">Анимации окон</string>
+    <string name="subpage_animations_summary">Shell RemoteTransition, сворачивание в иконку, слайды и системные шкалы</string>
+    <string name="section_anim_engine">Движок Shell Transition</string>
+    <string name="section_anim_gestures">Анимации жестов и окон</string>
+    <string name="section_anim_scales">Системная скорость анимаций</string>
+    <string name="anim_engine_ready">Готов через %1$s (Android 14+)</string>
+    <string name="anim_engine_need_shizuku">Требуется доступ %1$s</string>
+    <string name="anim_engine_unsupported">Требуется Android 14 или новее</string>
+    <string name="anim_engine_master_title">Включить Shell RemoteTransition</string>
+    <string name="anim_engine_master_summary">Аппаратные 120 Гц анимации SurfaceControl через UID 2000 без root</string>
+    <string name="anim_home_close_title">Анимация выхода домой</string>
+    <string name="anim_home_close_summary">Плавное сжатие и скругление окна при свайпе на рабочий стол</string>
+    <string name="anim_icon_return_title">Сворачивание в иконку</string>
+    <string name="anim_icon_return_summary">Запоминать координаты нажатой иконки лаунчера для возврата окна в неё</string>
+    <string name="anim_quick_switch_title">Перелистывание приложений</string>
+    <string name="anim_quick_switch_summary">Плавный горизонтальный слайд живых окон при свайпе по нижней полоске</string>
+    <string name="anim_style_title">Кривая движения</string>
+    <string name="anim_style_hyper_spring">HyperOS Пружина</string>
+    <string name="anim_style_ios_fluid">Плавная экспонента</string>
+    <string name="anim_style_snappy_pixel">Быстрая Pixel</string>
+    <string name="anim_duration_title">Длительность анимации</string>
+    <string name="anim_duration_value">%1$d мс</string>
+    <string name="anim_corner_radius_title">Скругление карточки окна</string>
+    <string name="anim_corner_radius_value">%1$d dp</string>
+    <string name="anim_scale_window_title">Анимация окон</string>
+    <string name="anim_scale_transition_title">Анимация переходов</string>
+    <string name="anim_scale_animator_title">Длительность анимаций</string>
+    <string name="anim_scale_off">Выкл (0x)</string>
+    <string name="anim_scale_value">%1$sx</string>
+
+
+    <!-- Безопасность и адаптация под стоковый лаунчер -->
+    <string name="auto_adapt_stock_title">Авто-адаптация под стоковый лаунчер</string>
+    <string name="auto_adapt_stock_summary">Универсально определять системный лаунчер и работать как дополнение без дублирования родных жестов</string>
+    <string name="section_safety_control">Безопасность и контроль</string>
+    <string name="safety_status_healthy">Система в норме — авто-откат жестов при сбое активен</string>
+    <string name="safety_status_safe_mode">Безопасный режим — жесты остановлены, системная навигация защищена</string>
+    <string name="safety_reset_safe_mode">Выйти из безопасного режима</string>
+    <string name="safety_emergency_restore">Экстренно вернуть системную навигацию</string>
+    <string name="safety_last_error">Последняя ошибка</string>
+
 </resources>

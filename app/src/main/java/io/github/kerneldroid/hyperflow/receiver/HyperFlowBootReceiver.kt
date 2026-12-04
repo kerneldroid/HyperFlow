@@ -13,20 +13,39 @@ import androidx.core.app.NotificationCompat
 import io.github.kerneldroid.hyperflow.HyperFlowApp
 import io.github.kerneldroid.hyperflow.R
 import io.github.kerneldroid.hyperflow.data.BypassMode
+import io.github.kerneldroid.hyperflow.service.HyperFlowAccessibilityService
+import io.github.kerneldroid.hyperflow.shizuku.ShizukuNavController
+import io.github.kerneldroid.hyperflow.system.HomeLauncherState
+import io.github.kerneldroid.hyperflow.system.HyperFlowSafetyGuard
 import io.github.kerneldroid.hyperflow.system.HyperOsDiagnostics
 import io.github.kerneldroid.hyperflow.system.NavBarGuard
+import io.github.kerneldroid.hyperflow.system.StockHomeFilter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 class HyperFlowBootReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
+        val action = intent.action ?: return
+        if (action != Intent.ACTION_BOOT_COMPLETED && action != Intent.ACTION_MY_PACKAGE_REPLACED) {
+            return
+        }
 
         val app = context.applicationContext as? HyperFlowApp ?: return
         val pendingResult = goAsync()
         app.appScope.launch {
             try {
+                // On in-place APK update, cleanly tear down any stale Shizuku UserService
+                // and zombie overlay reference before re-initializing.
+                if (action == Intent.ACTION_MY_PACKAGE_REPLACED) {
+                    HyperFlowAccessibilityService.detachStaleOverlays()
+                    ShizukuNavController.terminateStaleService()
+                }
+
+                if (HyperFlowSafetyGuard.isSafeModeTripped(app)) {
+                    return@launch
+                }
+
                 val cfg = app.preferences.configFlow.first()
                 if (!cfg.enabled) return@launch
 
@@ -36,11 +55,14 @@ class HyperFlowBootReceiver : BroadcastReceiver() {
                     HyperOsDiagnostics.tryRestoreAccessibilityService(app)
                 }
 
-                if (cfg.bypassMode == BypassMode.EDGE_GESTURES && cfg.navGuardAutoRecover) {
+                val stockCompanion = cfg.autoAdaptStockLauncher &&
+                    StockHomeFilter.detectDefaultHomeState(app) == HomeLauncherState.STOCK_OEM
+
+                if (!stockCompanion && cfg.bypassMode == BypassMode.EDGE_GESTURES && cfg.navGuardAutoRecover) {
                     NavBarGuard.applyFullScreenGestures(
                         app,
                         cfg.navHideStrategy,
-                        cfg.hideGestureLine,
+                        cfg.effectiveHideSystemGestureLine,
                         force = true
                     )
                 }
@@ -49,7 +71,7 @@ class HyperFlowBootReceiver : BroadcastReceiver() {
                     postAccessibilityDisabledNotification(app)
                 }
             } catch (_: Throwable) {
-                // Ignore boot-time transient errors so the broadcast finishes cleanly.
+                // Ignore boot/update transient errors so the broadcast finishes cleanly.
             } finally {
                 pendingResult.finish()
             }

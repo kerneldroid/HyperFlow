@@ -542,6 +542,28 @@ object HyperFlowIcons {
         }
     }
 
+    val AnimationRounded: ImageVector by lazy {
+        icon("AnimationRounded") {
+            path(
+                fill = null,
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                // Layered motion circles representing smooth window transitions
+                moveTo(15.5f, 19f)
+                arcTo(5.5f, 5.5f, 0f, true, false, 15.5f, 8f)
+                arcTo(5.5f, 5.5f, 0f, true, false, 15.5f, 19f)
+                close()
+                moveTo(8.5f, 15.5f)
+                arcTo(4.2f, 4.2f, 0f, false, true, 8.5f, 7.1f)
+                moveTo(5.2f, 13.5f)
+                arcTo(3.2f, 3.2f, 0f, false, true, 5.2f, 7.1f)
+            }
+        }
+    }
+
     private inline fun icon(name: String, block: ImageVector.Builder.() -> Unit): ImageVector {
         return ImageVector.Builder(
             name = name,

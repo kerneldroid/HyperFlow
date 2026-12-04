@@ -58,6 +58,17 @@ enum class AppThemeMode(val id: String) {
     }
 }
 
+enum class WindowAnimStyle(val id: String, val engineId: Int) {
+    HYPER_SPRING("hyper_spring", 0),
+    IOS_FLUID("ios_fluid", 1),
+    SNAPPY_PIXEL("snappy_pixel", 2);
+
+    companion object {
+        fun fromId(id: String?): WindowAnimStyle =
+            entries.firstOrNull { it.id == id } ?: HYPER_SPRING
+    }
+}
+
 data class HyperFlowConfig(
     val enabled: Boolean = true,
     val bypassMode: BypassMode = BypassMode.EDGE_GESTURES,
@@ -86,8 +97,24 @@ data class HyperFlowConfig(
     val swipeThresholdDp: Int = 38,
     val navGuardAutoRecover: Boolean = true,
     val hideGestureLine: Boolean = false,
-    val keyboardGapFixEnabled: Boolean = false
-)
+    val keyboardGapFixEnabled: Boolean = false,
+    val shellAnimationsEnabled: Boolean = false,
+    val animHomeCloseEnabled: Boolean = true,
+    val animIconReturnEnabled: Boolean = true,
+    val animQuickSwitchEnabled: Boolean = true,
+    val animStyle: WindowAnimStyle = WindowAnimStyle.HYPER_SPRING,
+    val animDurationMs: Int = 250,
+    val animCornerRadiusDp: Int = 28,
+    val autoAdaptStockLauncher: Boolean = true
+) {
+    /**
+     * In HyperOS 0dp FSG mode, hide the system gesture line whenever HyperFlow renders its own
+     * bottom pill so two stacked gesture pills can never appear simultaneously.
+     */
+    val effectiveHideSystemGestureLine: Boolean
+        get() = hideGestureLine ||
+            (navHideStrategy == NavHideStrategy.HYPEROS_FSG_ZERO_INSET && edgeBottomNav && showBottomPill)
+}
 
 class HyperFlowPreferences(private val context: Context) {
 
@@ -120,7 +147,15 @@ class HyperFlowPreferences(private val context: Context) {
             swipeThresholdDp = (prefs[KEY_SWIPE_THRESHOLD_DP] ?: 38).coerceIn(24, 90),
             navGuardAutoRecover = prefs[KEY_NAV_GUARD_AUTO] ?: true,
             hideGestureLine = prefs[KEY_HIDE_GESTURE_LINE_V2] ?: false,
-            keyboardGapFixEnabled = prefs[KEY_KEYBOARD_GAP_FIX] ?: false
+            keyboardGapFixEnabled = prefs[KEY_KEYBOARD_GAP_FIX] ?: false,
+            shellAnimationsEnabled = prefs[KEY_SHELL_ANIM_ENABLED] ?: false,
+            animHomeCloseEnabled = prefs[KEY_ANIM_HOME_CLOSE] ?: true,
+            animIconReturnEnabled = prefs[KEY_ANIM_ICON_RETURN] ?: true,
+            animQuickSwitchEnabled = prefs[KEY_ANIM_QUICK_SWITCH] ?: true,
+            animStyle = WindowAnimStyle.fromId(prefs[KEY_ANIM_STYLE]),
+            animDurationMs = (prefs[KEY_ANIM_DURATION_MS] ?: 250).coerceIn(140, 450),
+            animCornerRadiusDp = (prefs[KEY_ANIM_CORNER_RADIUS_DP] ?: 28).coerceIn(0, 48),
+            autoAdaptStockLauncher = prefs[KEY_AUTO_ADAPT_STOCK] ?: true
         )
     }
 
@@ -152,6 +187,14 @@ class HyperFlowPreferences(private val context: Context) {
     suspend fun setNavGuardAutoRecover(value: Boolean) = update { it[KEY_NAV_GUARD_AUTO] = value }
     suspend fun setHideGestureLine(value: Boolean) = update { it[KEY_HIDE_GESTURE_LINE_V2] = value }
     suspend fun setKeyboardGapFixEnabled(value: Boolean) = update { it[KEY_KEYBOARD_GAP_FIX] = value }
+    suspend fun setShellAnimationsEnabled(value: Boolean) = update { it[KEY_SHELL_ANIM_ENABLED] = value }
+    suspend fun setAnimHomeCloseEnabled(value: Boolean) = update { it[KEY_ANIM_HOME_CLOSE] = value }
+    suspend fun setAnimIconReturnEnabled(value: Boolean) = update { it[KEY_ANIM_ICON_RETURN] = value }
+    suspend fun setAnimQuickSwitchEnabled(value: Boolean) = update { it[KEY_ANIM_QUICK_SWITCH] = value }
+    suspend fun setAnimStyle(style: WindowAnimStyle) = update { it[KEY_ANIM_STYLE] = style.id }
+    suspend fun setAnimDurationMs(ms: Int) = update { it[KEY_ANIM_DURATION_MS] = ms.coerceIn(140, 450) }
+    suspend fun setAnimCornerRadiusDp(dp: Int) = update { it[KEY_ANIM_CORNER_RADIUS_DP] = dp.coerceIn(0, 48) }
+    suspend fun setAutoAdaptStockLauncher(value: Boolean) = update { it[KEY_AUTO_ADAPT_STOCK] = value }
 
     private suspend fun update(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
         context.hyperFlowDataStore.edit(block)
@@ -186,5 +229,13 @@ class HyperFlowPreferences(private val context: Context) {
         private val KEY_NAV_GUARD_AUTO = booleanPreferencesKey("nav_guard_auto")
         private val KEY_HIDE_GESTURE_LINE_V2 = booleanPreferencesKey("hide_gesture_line_v2")
         private val KEY_KEYBOARD_GAP_FIX = booleanPreferencesKey("keyboard_gap_fix")
+        private val KEY_SHELL_ANIM_ENABLED = booleanPreferencesKey("shell_anim_enabled")
+        private val KEY_ANIM_HOME_CLOSE = booleanPreferencesKey("anim_home_close")
+        private val KEY_ANIM_ICON_RETURN = booleanPreferencesKey("anim_icon_return")
+        private val KEY_ANIM_QUICK_SWITCH = booleanPreferencesKey("anim_quick_switch")
+        private val KEY_ANIM_STYLE = stringPreferencesKey("anim_style")
+        private val KEY_ANIM_DURATION_MS = intPreferencesKey("anim_duration_ms")
+        private val KEY_ANIM_CORNER_RADIUS_DP = intPreferencesKey("anim_corner_radius_dp")
+        private val KEY_AUTO_ADAPT_STOCK = booleanPreferencesKey("auto_adapt_stock_launcher")
     }
 }

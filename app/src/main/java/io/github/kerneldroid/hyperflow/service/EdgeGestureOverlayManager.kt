@@ -46,7 +46,8 @@ import kotlin.math.min
 class EdgeGestureOverlayManager(
     private val service: AccessibilityService,
     private val serviceScope: CoroutineScope,
-    private val onDirectionalAppSwitch: (RecentAppTracker.SwitchDirection) -> Boolean = { false }
+    private val onDirectionalAppSwitch: (RecentAppTracker.SwitchDirection) -> Boolean = { false },
+    private val onHomeGesture: (Float, Float) -> Boolean = { _, _ -> false }
 ) {
     private val windowManager = service.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -80,9 +81,19 @@ class EdgeGestureOverlayManager(
         val screenHeight = getWindowBoundsHeight()
 
         val systemBarHidden = config.navHideStrategy == NavHideStrategy.HYPEROS_FSG_ZERO_INSET
-        // Only draw HyperFlow's custom bottom pill when the system navigation bar is hidden
-        // so AOSP Gestural Inset (24dp) mode never displays two stacked bottom handles.
-        val drawBottomPill = config.edgeBottomNav && config.showBottomPill && systemBarHidden
+        val systemLineHidden = runCatching {
+            android.provider.Settings.Global.getInt(
+                service.contentResolver,
+                "hide_gesture_line",
+                0
+            ) == 1
+        }.getOrDefault(false)
+        // Only draw HyperFlow's custom bottom pill when the system nav bar is in 0dp FSG mode
+        // AND the system gesture line is actually hidden — guaranteeing zero duplicate pills.
+        val drawBottomPill = config.edgeBottomNav &&
+            config.showBottomPill &&
+            systemBarHidden &&
+            systemLineHidden
         val needVisualOverlay = (config.edgeVisualPill && (config.edgeLeftBack || config.edgeRightBack)) ||
             drawBottomPill
 
@@ -186,7 +197,7 @@ class EdgeGestureOverlayManager(
         visualOverlay?.cancelAllAnimations()
         bottomView?.cancelPending()
         listOf(leftView, rightView, bottomView, visualOverlay).forEach { view ->
-            if (view != null) {
+            if (view != null && (view.isAttachedToWindow || view.windowToken != null)) {
                 runCatching { windowManager.removeViewImmediate(view) }
             }
         }
@@ -355,6 +366,8 @@ class EdgeGestureOverlayManager(
                     intent = SideGestureIntent.PENDING
                     armed = false
                     sideHoldAction = SideHoldAction.NONE
+                    recycleTracker()
+                    recycleTracker()
                     recycleTracker()
                     velocityTracker = VelocityTracker.obtain().apply { addMovement(event) }
                     return true
@@ -785,7 +798,10 @@ class EdgeGestureOverlayManager(
                                     service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS)
                                 } else {
                                     performHaptic(this)
-                                    service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
+                                    val handled = onHomeGesture(event.rawX, event.rawY)
+                                    if (!handled) {
+                                        service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
+                                    }
                                 }
                             }
                         }
@@ -1105,12 +1121,19 @@ class EdgeGestureOverlayManager(
 
         fun cancelAllAnimations() {
             sideRetractAnimator?.cancel()
+            sideRetractAnimator = null
             iconMorphAnimator?.cancel()
+            iconMorphAnimator = null
             armedPulseAnimator?.cancel()
+            armedPulseAnimator = null
             holdExpandAnimator?.cancel()
+            holdExpandAnimator = null
             appearAnimator?.cancel()
+            appearAnimator = null
             bottomSettleAnimator?.cancel()
+            bottomSettleAnimator = null
             bottomGlowAnimator?.cancel()
+            bottomGlowAnimator = null
             resetSideState()
             bottomDragging = false
             bottomLiftPx = 0f

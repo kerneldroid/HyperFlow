@@ -212,4 +212,47 @@
     <string name="badge_inset_0">0dp</string>
     <string name="badge_on">开启</string>
     <string name="badge_off">关闭</string>
+
+    <!-- 窗口动画 -->
+    <string name="subpage_animations_title">窗口动画</string>
+    <string name="subpage_animations_summary">Shell RemoteTransition 回到图标、应用切换滑动与系统动画缩放</string>
+    <string name="section_anim_engine">Shell 过渡引擎</string>
+    <string name="section_anim_gestures">手势窗口动画</string>
+    <string name="section_anim_scales">系统动画缩放</string>
+    <string name="anim_engine_ready">已通过 %1$s 就绪 (Android 14+)</string>
+    <string name="anim_engine_need_shizuku">需要 %1$s 授权</string>
+    <string name="anim_engine_unsupported">需要 Android 14 或更高版本</string>
+    <string name="anim_engine_master_title">启用 Shell RemoteTransition</string>
+    <string name="anim_engine_master_summary">无需 Root，通过 UID 2000 硬件级 120Hz SurfaceControl 驱动窗口动画</string>
+    <string name="anim_home_close_title">返回桌面动画</string>
+    <string name="anim_home_close_summary">上滑返回桌面时平滑缩放并圆角收起应用窗口</string>
+    <string name="anim_icon_return_title">回到图标位置</string>
+    <string name="anim_icon_return_summary">记录桌面点击图标坐标，返回时将应用窗口收起到对应图标</string>
+    <string name="anim_quick_switch_title">应用横滑切换动画</string>
+    <string name="anim_quick_switch_summary">横滑底部手势条切换应用时使用实时窗口滑动过渡</string>
+    <string name="anim_style_title">运动曲线</string>
+    <string name="anim_style_hyper_spring">HyperOS 弹性</string>
+    <string name="anim_style_ios_fluid">柔顺指数</string>
+    <string name="anim_style_snappy_pixel">干脆 Pixel</string>
+    <string name="anim_duration_title">动画时长</string>
+    <string name="anim_duration_value">%1$d 毫秒</string>
+    <string name="anim_corner_radius_title">窗口卡片圆角</string>
+    <string name="anim_corner_radius_value">%1$d dp</string>
+    <string name="anim_scale_window_title">窗口动画缩放</string>
+    <string name="anim_scale_transition_title">过渡动画缩放</string>
+    <string name="anim_scale_animator_title">动画程序时长缩放</string>
+    <string name="anim_scale_off">关闭 (0x)</string>
+    <string name="anim_scale_value">%1$sx</string>
+
+
+    <!-- 安全控制与原厂桌面自适应 -->
+    <string name="auto_adapt_stock_title">原厂桌面自动适配</string>
+    <string name="auto_adapt_stock_summary">自动识别任意厂商系统桌面，作为轻量增强运行而不重复覆盖原生手势</string>
+    <string name="section_safety_control">安全与保护</string>
+    <string name="safety_status_healthy">运行正常 — 崩溃自动恢复系统导航已就绪</string>
+    <string name="safety_status_safe_mode">已进入安全模式 — 已暂停手势并保护系统导航</string>
+    <string name="safety_reset_safe_mode">退出安全模式</string>
+    <string name="safety_emergency_restore">立即恢复系统导航</string>
+    <string name="safety_last_error">最近记录的异常</string>
+
 </resources>

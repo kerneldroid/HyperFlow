@@ -38,7 +38,7 @@ class HyperFlowTileService : TileService() {
                         NavBarGuard.applyFullScreenGestures(
                             app,
                             current.navHideStrategy,
-                            current.hideGestureLine,
+                            current.effectiveHideSystemGestureLine,
                             force = true
                         )
                     } else {

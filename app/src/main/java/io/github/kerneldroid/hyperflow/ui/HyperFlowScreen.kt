@@ -73,7 +73,9 @@ import io.github.kerneldroid.hyperflow.data.BypassMode
 import io.github.kerneldroid.hyperflow.data.CircleToSearchBinding
 import io.github.kerneldroid.hyperflow.data.HyperFlowConfig
 import io.github.kerneldroid.hyperflow.data.NavHideStrategy
+import io.github.kerneldroid.hyperflow.data.WindowAnimStyle
 import io.github.kerneldroid.hyperflow.shizuku.ShizukuStatus
+import io.github.kerneldroid.hyperflow.system.AnimationScaleController
 import io.github.kerneldroid.hyperflow.system.AppLanguage
 import io.github.kerneldroid.hyperflow.system.AppLocaleManager
 import io.github.kerneldroid.hyperflow.system.CircleToSearchAvailability
@@ -82,6 +84,8 @@ import io.github.kerneldroid.hyperflow.system.HyperOsDiagnostics
 import io.github.kerneldroid.hyperflow.system.HyperOsStateSnapshot
 import io.github.kerneldroid.hyperflow.system.LauncherAppInfo
 import io.github.kerneldroid.hyperflow.system.NavWriteResult
+import io.github.kerneldroid.hyperflow.system.SafetyStatusSnapshot
+import io.github.kerneldroid.hyperflow.system.SystemAnimScales
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
@@ -111,6 +115,7 @@ private enum class HyperFlowSubPage {
     NONE,
     NAV_BAR,
     GESTURES,
+    ANIMATIONS,
     ASSISTANT,
     REDIRECT,
     SYSTEM,
@@ -123,6 +128,9 @@ fun HyperFlowRootScreen(viewModel: HyperFlowViewModel) {
     val snapshot by viewModel.snapshot.collectAsStateWithLifecycle()
     val launchers by viewModel.launchers.collectAsStateWithLifecycle()
     val navMessage by viewModel.lastNavMessage.collectAsStateWithLifecycle()
+    val systemAnimScales by viewModel.systemAnimScales.collectAsStateWithLifecycle()
+    val remoteTransitionsReady by viewModel.remoteTransitionsReady.collectAsStateWithLifecycle()
+    val safetyStatus by viewModel.safetyStatus.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
 
@@ -165,6 +173,7 @@ fun HyperFlowRootScreen(viewModel: HyperFlowViewModel) {
         }
         HyperFlowSubPage.NAV_BAR -> stringResource(R.string.section_nav_bar)
         HyperFlowSubPage.GESTURES -> stringResource(R.string.subpage_gestures_title)
+        HyperFlowSubPage.ANIMATIONS -> stringResource(R.string.subpage_animations_title)
         HyperFlowSubPage.ASSISTANT -> stringResource(R.string.subpage_assistant_title)
         HyperFlowSubPage.REDIRECT -> stringResource(R.string.section_redirect)
         HyperFlowSubPage.SYSTEM -> stringResource(R.string.subpage_system_title)
@@ -319,6 +328,15 @@ fun HyperFlowRootScreen(viewModel: HyperFlowViewModel) {
                         modifier = listModifier,
                         contentPadding = innerPadding
                     )
+                    HyperFlowSubPage.ANIMATIONS -> AnimationsSubScreen(
+                        config = config,
+                        snapshot = snapshot,
+                        systemAnimScales = systemAnimScales,
+                        remoteTransitionsReady = remoteTransitionsReady,
+                        viewModel = viewModel,
+                        modifier = listModifier,
+                        contentPadding = innerPadding
+                    )
                     HyperFlowSubPage.ASSISTANT -> AssistantSubScreen(
                         config = config,
                         snapshot = snapshot,
@@ -334,6 +352,7 @@ fun HyperFlowRootScreen(viewModel: HyperFlowViewModel) {
                     )
                     HyperFlowSubPage.SYSTEM -> SystemSubScreen(
                         snapshot = snapshot,
+                        safetyStatus = safetyStatus,
                         viewModel = viewModel,
                         modifier = listModifier,
                         contentPadding = innerPadding
@@ -445,7 +464,8 @@ private fun SmoothSliderPreference(
     valueRange: ClosedFloatingPointRange<Float>,
     title: String,
     formatValue: (Int) -> String,
-    onValueCommitted: (Int) -> Unit
+    onValueCommitted: (Int) -> Unit,
+    enabled: Boolean = true
 ) {
     var draftValue by remember(value) { mutableFloatStateOf(value.toFloat()) }
     val displayInt = draftValue.roundToInt()
@@ -461,6 +481,7 @@ private fun SmoothSliderPreference(
         },
         valueRange = valueRange,
         title = title,
+        enabled = enabled,
         endActions = { EndValueLabel(formatValue(displayInt)) }
     )
 }
@@ -666,6 +687,19 @@ private fun LauncherOverviewTab(
                         onClick = { onOpenSubPage(HyperFlowSubPage.GESTURES) }
                     )
                     ArrowPreference(
+                        title = stringResource(R.string.subpage_animations_title),
+                        summary = stringResource(R.string.subpage_animations_summary),
+                        startAction = { PrefIcon(HyperFlowIcons.AnimationRounded) },
+                        endActions = {
+                            EndValueLabel(
+                                stringResource(
+                                    if (config.shellAnimationsEnabled) R.string.badge_on else R.string.badge_off
+                                )
+                            )
+                        },
+                        onClick = { onOpenSubPage(HyperFlowSubPage.ANIMATIONS) }
+                    )
+                    ArrowPreference(
                         title = stringResource(R.string.subpage_assistant_title),
                         summary = stringResource(R.string.subpage_assistant_summary),
                         startAction = { PrefIcon(HyperFlowIcons.AssistantRounded) },
@@ -857,6 +891,12 @@ private fun GesturesSubScreen(
                     onCheckedChange = { viewModel.setShowBottomPill(it) }
                 )
                 SwitchPreference(
+                    title = stringResource(R.string.auto_adapt_stock_title),
+                    summary = stringResource(R.string.auto_adapt_stock_summary),
+                    checked = config.autoAdaptStockLauncher,
+                    onCheckedChange = { viewModel.setAutoAdaptStockLauncher(it) }
+                )
+                SwitchPreference(
                     title = stringResource(R.string.edge_highlight_zones_title),
                     checked = config.showTouchZonesDebug,
                     onCheckedChange = { viewModel.setShowTouchZonesDebug(it) }
@@ -894,6 +934,185 @@ private fun GesturesSubScreen(
                     title = stringResource(R.string.geometry_swipe_threshold_title),
                     formatValue = { context.getString(R.string.geometry_dp_value, it) },
                     onValueCommitted = { viewModel.setSwipeThresholdDp(it) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AnimationsSubScreen(
+    config: HyperFlowConfig,
+    snapshot: HyperOsStateSnapshot,
+    systemAnimScales: SystemAnimScales,
+    remoteTransitionsReady: Boolean,
+    viewModel: HyperFlowViewModel,
+    modifier: Modifier,
+    contentPadding: PaddingValues
+) {
+    val context = LocalContext.current
+    val apiSupported = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+    val engineReady = apiSupported && snapshot.shizukuStatus == ShizukuStatus.AUTHORIZED && remoteTransitionsReady
+    val statusText = when {
+        !apiSupported -> stringResource(R.string.anim_engine_unsupported)
+        snapshot.shizukuStatus != ShizukuStatus.AUTHORIZED ->
+            stringResource(R.string.anim_engine_need_shizuku, snapshot.privilegeBackendName)
+        else -> stringResource(R.string.anim_engine_ready, snapshot.privilegeBackendName)
+    }
+
+    val styleOptions = listOf(
+        stringResource(R.string.anim_style_hyper_spring),
+        stringResource(R.string.anim_style_ios_fluid),
+        stringResource(R.string.anim_style_snappy_pixel)
+    )
+    val styleIndex = when (config.animStyle) {
+        WindowAnimStyle.HYPER_SPRING -> 0
+        WindowAnimStyle.IOS_FLUID -> 1
+        WindowAnimStyle.SNAPPY_PIXEL -> 2
+    }
+
+    val scaleLabels = AnimationScaleController.PRESET_VALUES.map { preset ->
+        if (preset == 0f) {
+            stringResource(R.string.anim_scale_off)
+        } else {
+            val formatted = if (preset % 1f == 0f) preset.toInt().toString() else preset.toString()
+            stringResource(R.string.anim_scale_value, formatted)
+        }
+    }
+
+    LazyColumn(
+        modifier = modifier,
+        contentPadding = PaddingValues(
+            start = 12.dp,
+            end = 12.dp,
+            top = contentPadding.calculateTopPadding() + 8.dp,
+            bottom = contentPadding.calculateBottomPadding() + 24.dp
+        ),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            SmallTitle(text = stringResource(R.string.section_anim_engine))
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    StatusCircleGlyph(active = engineReady, isError = !engineReady)
+                    Text(
+                        text = statusText,
+                        style = MiuixTheme.textStyles.body2,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                    )
+                }
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                SwitchPreference(
+                    title = stringResource(R.string.anim_engine_master_title),
+                    summary = stringResource(R.string.anim_engine_master_summary),
+                    startAction = { PrefIcon(HyperFlowIcons.AnimationRounded) },
+                    checked = config.shellAnimationsEnabled,
+                    enabled = apiSupported,
+                    onCheckedChange = viewModel::setShellAnimationsEnabled
+                )
+            }
+        }
+
+        item {
+            SmallTitle(text = stringResource(R.string.section_anim_gestures))
+            Card(modifier = Modifier.fillMaxWidth()) {
+                val gestureAnimActive = apiSupported && config.shellAnimationsEnabled
+                SwitchPreference(
+                    title = stringResource(R.string.anim_home_close_title),
+                    summary = stringResource(R.string.anim_home_close_summary),
+                    checked = config.animHomeCloseEnabled,
+                    enabled = gestureAnimActive,
+                    onCheckedChange = viewModel::setAnimHomeCloseEnabled
+                )
+                SwitchPreference(
+                    title = stringResource(R.string.anim_icon_return_title),
+                    summary = stringResource(R.string.anim_icon_return_summary),
+                    checked = config.animIconReturnEnabled,
+                    enabled = gestureAnimActive && config.animHomeCloseEnabled,
+                    onCheckedChange = viewModel::setAnimIconReturnEnabled
+                )
+                SwitchPreference(
+                    title = stringResource(R.string.anim_quick_switch_title),
+                    summary = stringResource(R.string.anim_quick_switch_summary),
+                    checked = config.animQuickSwitchEnabled,
+                    enabled = gestureAnimActive,
+                    onCheckedChange = viewModel::setAnimQuickSwitchEnabled
+                )
+                OverlayDropdownPreference(
+                    title = stringResource(R.string.anim_style_title),
+                    summary = styleOptions[styleIndex],
+                    items = styleOptions,
+                    selectedIndex = styleIndex,
+                    enabled = gestureAnimActive,
+                    onSelectedIndexChange = { idx ->
+                        val picked = when (idx) {
+                            1 -> WindowAnimStyle.IOS_FLUID
+                            2 -> WindowAnimStyle.SNAPPY_PIXEL
+                            else -> WindowAnimStyle.HYPER_SPRING
+                        }
+                        viewModel.setAnimStyle(picked)
+                    }
+                )
+                SmoothSliderPreference(
+                    value = config.animDurationMs,
+                    valueRange = 140f..450f,
+                    title = stringResource(R.string.anim_duration_title),
+                    enabled = gestureAnimActive,
+                    formatValue = { context.getString(R.string.anim_duration_value, it) },
+                    onValueCommitted = viewModel::setAnimDurationMs
+                )
+                SmoothSliderPreference(
+                    value = config.animCornerRadiusDp,
+                    valueRange = 0f..48f,
+                    title = stringResource(R.string.anim_corner_radius_title),
+                    enabled = gestureAnimActive,
+                    formatValue = { context.getString(R.string.anim_corner_radius_value, it) },
+                    onValueCommitted = viewModel::setAnimCornerRadiusDp
+                )
+            }
+        }
+
+        item {
+            SmallTitle(text = stringResource(R.string.section_anim_scales))
+            Card(modifier = Modifier.fillMaxWidth()) {
+                val winIdx = AnimationScaleController.nearestPresetIndex(systemAnimScales.windowScale)
+                OverlayDropdownPreference(
+                    title = stringResource(R.string.anim_scale_window_title),
+                    summary = scaleLabels[winIdx],
+                    items = scaleLabels,
+                    selectedIndex = winIdx,
+                    onSelectedIndexChange = { idx ->
+                        val v = AnimationScaleController.PRESET_VALUES.getOrElse(idx) { 1.0f }
+                        viewModel.setSystemAnimScale(AnimationScaleController.KEY_WINDOW, v)
+                    }
+                )
+                val transIdx = AnimationScaleController.nearestPresetIndex(systemAnimScales.transitionScale)
+                OverlayDropdownPreference(
+                    title = stringResource(R.string.anim_scale_transition_title),
+                    summary = scaleLabels[transIdx],
+                    items = scaleLabels,
+                    selectedIndex = transIdx,
+                    onSelectedIndexChange = { idx ->
+                        val v = AnimationScaleController.PRESET_VALUES.getOrElse(idx) { 1.0f }
+                        viewModel.setSystemAnimScale(AnimationScaleController.KEY_TRANSITION, v)
+                    }
+                )
+                val animIdx = AnimationScaleController.nearestPresetIndex(systemAnimScales.animatorScale)
+                OverlayDropdownPreference(
+                    title = stringResource(R.string.anim_scale_animator_title),
+                    summary = scaleLabels[animIdx],
+                    items = scaleLabels,
+                    selectedIndex = animIdx,
+                    onSelectedIndexChange = { idx ->
+                        val v = AnimationScaleController.PRESET_VALUES.getOrElse(idx) { 1.0f }
+                        viewModel.setSystemAnimScale(AnimationScaleController.KEY_ANIMATOR, v)
+                    }
                 )
             }
         }
@@ -1188,6 +1407,7 @@ private fun SettingsOverviewTab(
 @Composable
 private fun SystemSubScreen(
     snapshot: HyperOsStateSnapshot,
+    safetyStatus: SafetyStatusSnapshot,
     viewModel: HyperFlowViewModel,
     modifier: Modifier,
     contentPadding: PaddingValues
@@ -1272,6 +1492,70 @@ private fun SystemSubScreen(
                         viewModel.refreshSystemState()
                     }
                 )
+            }
+        }
+
+        item {
+            SmallTitle(text = stringResource(R.string.section_safety_control))
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    StatusCircleGlyph(
+                        active = !safetyStatus.safeModeTripped,
+                        isError = safetyStatus.safeModeTripped
+                    )
+                    Text(
+                        text = stringResource(
+                            if (safetyStatus.safeModeTripped) {
+                                R.string.safety_status_safe_mode
+                            } else {
+                                R.string.safety_status_healthy
+                            }
+                        ),
+                        style = MiuixTheme.textStyles.body2,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                    )
+                }
+                if (safetyStatus.lastErrorSummary.isNotBlank()) {
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    Column(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.safety_last_error),
+                            style = MiuixTheme.textStyles.footnote1,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                        )
+                        Text(
+                            text = safetyStatus.lastErrorSummary,
+                            style = MiuixTheme.textStyles.body2,
+                            color = MiuixTheme.colorScheme.onBackground
+                        )
+                    }
+                }
+                if (safetyStatus.safeModeTripped) {
+                    Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                        TextButton(
+                            text = stringResource(R.string.safety_reset_safe_mode),
+                            onClick = { viewModel.resetSafeMode() },
+                            colors = ButtonDefaults.textButtonColorsPrimary(),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+                Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    TextButton(
+                        text = stringResource(R.string.safety_emergency_restore),
+                        onClick = { viewModel.emergencyRestoreSystemNav() },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             }
         }
 

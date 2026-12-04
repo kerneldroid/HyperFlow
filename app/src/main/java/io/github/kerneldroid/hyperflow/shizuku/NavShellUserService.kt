@@ -1,12 +1,20 @@
 package io.github.kerneldroid.hyperflow.shizuku
 
+import android.os.Build
 import android.util.Log
+import org.lsposed.hiddenapibypass.HiddenApiBypass
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.util.concurrent.TimeUnit
 import kotlin.system.exitProcess
 
 class NavShellUserService : INavShellService.Stub() {
+
+    init {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            runCatching { HiddenApiBypass.addHiddenApiExemptions("") }
+        }
+    }
 
     override fun destroy() {
         exitProcess(0)
@@ -47,6 +55,48 @@ class NavShellUserService : INavShellService.Stub() {
             Log.e(TAG, "Shell command failed: $command", t)
             "ERROR: ${t.message}"
         }
+    }
+
+    override fun supportsRemoteTransitions(): Boolean {
+        return RemoteTransitionEngine.isSupported()
+    }
+
+    override fun launchHomeWithTransition(
+        targetLauncherPackage: String?,
+        targetX: Float,
+        targetY: Float,
+        targetW: Float,
+        targetH: Float,
+        durationMs: Int,
+        cornerRadiusPx: Float,
+        styleId: Int
+    ): Boolean {
+        return RemoteTransitionEngine.launchHomeWithTransition(
+            targetLauncherPackage = targetLauncherPackage,
+            targetX = targetX,
+            targetY = targetY,
+            targetW = targetW,
+            targetH = targetH,
+            durationMs = durationMs,
+            cornerRadiusPx = cornerRadiusPx,
+            styleId = styleId
+        )
+    }
+
+    override fun launchPackageWithTransition(
+        packageName: String?,
+        slideDirection: Int,
+        durationMs: Int,
+        cornerRadiusPx: Float,
+        styleId: Int
+    ): Boolean {
+        return RemoteTransitionEngine.launchPackageWithTransition(
+            packageName = packageName,
+            slideDirection = slideDirection,
+            durationMs = durationMs,
+            cornerRadiusPx = cornerRadiusPx,
+            styleId = styleId
+        )
     }
 
     companion object {

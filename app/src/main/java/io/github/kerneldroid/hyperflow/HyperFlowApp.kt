@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.content.Context
 import android.os.Build
 import io.github.kerneldroid.hyperflow.data.HyperFlowPreferences
+import io.github.kerneldroid.hyperflow.system.HyperFlowSafetyGuard
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -26,6 +27,7 @@ class HyperFlowApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        HyperFlowSafetyGuard.installUncaughtHandler(this)
         preferences = HyperFlowPreferences(this)
         createNotificationChannels()
     }

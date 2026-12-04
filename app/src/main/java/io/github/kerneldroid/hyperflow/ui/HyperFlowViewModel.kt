@@ -9,17 +9,22 @@ import io.github.kerneldroid.hyperflow.data.BypassMode
 import io.github.kerneldroid.hyperflow.data.CircleToSearchBinding
 import io.github.kerneldroid.hyperflow.data.HyperFlowConfig
 import io.github.kerneldroid.hyperflow.data.NavHideStrategy
+import io.github.kerneldroid.hyperflow.data.WindowAnimStyle
 import io.github.kerneldroid.hyperflow.shizuku.ShizukuNavController
 import io.github.kerneldroid.hyperflow.shizuku.ShizukuStatus
+import io.github.kerneldroid.hyperflow.system.AnimationScaleController
 import io.github.kerneldroid.hyperflow.system.CircleToSearchAvailability
 import io.github.kerneldroid.hyperflow.system.CircleToSearchLauncher
 import io.github.kerneldroid.hyperflow.system.CircleToSearchStatus
 import io.github.kerneldroid.hyperflow.system.CircleToSearchTriggerMethod
+import io.github.kerneldroid.hyperflow.system.HyperFlowSafetyGuard
 import io.github.kerneldroid.hyperflow.system.HyperOsDiagnostics
 import io.github.kerneldroid.hyperflow.system.HyperOsStateSnapshot
 import io.github.kerneldroid.hyperflow.system.LauncherAppInfo
 import io.github.kerneldroid.hyperflow.system.NavBarGuard
 import io.github.kerneldroid.hyperflow.system.NavWriteResult
+import io.github.kerneldroid.hyperflow.system.SafetyStatusSnapshot
+import io.github.kerneldroid.hyperflow.system.SystemAnimScales
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -68,6 +73,15 @@ class HyperFlowViewModel(application: Application) : AndroidViewModel(applicatio
     private val _lastNavMessage = MutableStateFlow<Pair<NavWriteResult, Boolean>?>(null)
     val lastNavMessage: StateFlow<Pair<NavWriteResult, Boolean>?> = _lastNavMessage.asStateFlow()
 
+    private val _systemAnimScales = MutableStateFlow(SystemAnimScales())
+    val systemAnimScales: StateFlow<SystemAnimScales> = _systemAnimScales.asStateFlow()
+
+    private val _remoteTransitionsReady = MutableStateFlow(false)
+    val remoteTransitionsReady: StateFlow<Boolean> = _remoteTransitionsReady.asStateFlow()
+
+    private val _safetyStatus = MutableStateFlow(SafetyStatusSnapshot())
+    val safetyStatus: StateFlow<SafetyStatusSnapshot> = _safetyStatus.asStateFlow()
+
     init {
         refreshSystemState()
     }
@@ -78,6 +92,10 @@ class HyperFlowViewModel(application: Application) : AndroidViewModel(applicatio
             val installedLaunchers = HyperOsDiagnostics.getInstalledThirdPartyLaunchers(app)
             _snapshot.value = snap
             _launchers.value = installedLaunchers
+            _systemAnimScales.value = AnimationScaleController.readScales(app)
+            _safetyStatus.value = HyperFlowSafetyGuard.readSnapshot(app)
+            _remoteTransitionsReady.value = snap.shizukuStatus == ShizukuStatus.AUTHORIZED &&
+                ShizukuNavController.supportsRemoteTransitions(app)
             if (installedLaunchers.isNotEmpty()) {
                 val currentCfg = prefs.configFlow.first()
                 if (currentCfg.targetLauncherPackage.isBlank()) {
@@ -100,7 +118,7 @@ class HyperFlowViewModel(application: Application) : AndroidViewModel(applicatio
                     NavBarGuard.applyFullScreenGestures(
                         app,
                         cfg.navHideStrategy,
-                        cfg.hideGestureLine,
+                        cfg.effectiveHideSystemGestureLine,
                         force = true
                     )
                 } else {
@@ -117,11 +135,12 @@ class HyperFlowViewModel(application: Application) : AndroidViewModel(applicatio
         val cfg = prefs.configFlow.first()
         prefs.setNavHideStrategy(strategy)
         if (cfg.enabled && cfg.bypassMode == BypassMode.EDGE_GESTURES) {
+            val updatedCfg = cfg.copy(navHideStrategy = strategy)
             launch(Dispatchers.IO) {
                 val res = NavBarGuard.applyFullScreenGestures(
                     app,
                     strategy,
-                    cfg.hideGestureLine,
+                    updatedCfg.effectiveHideSystemGestureLine,
                     force = true
                 )
                 _lastNavMessage.value = res to false
@@ -159,7 +178,25 @@ class HyperFlowViewModel(application: Application) : AndroidViewModel(applicatio
     fun setEdgeLandscapeGuard(v: Boolean) = viewModelScope.launch { prefs.setEdgeLandscapeGuard(v) }
     fun setEdgeHaptics(v: Boolean) = viewModelScope.launch { prefs.setEdgeHaptics(v) }
     fun setEdgeVisualPill(v: Boolean) = viewModelScope.launch { prefs.setEdgeVisualPill(v) }
-    fun setShowBottomPill(v: Boolean) = viewModelScope.launch { prefs.setShowBottomPill(v) }
+    fun setShowBottomPill(v: Boolean) = viewModelScope.launch {
+        val cfg = prefs.configFlow.first()
+        prefs.setShowBottomPill(v)
+        if (cfg.enabled &&
+            cfg.bypassMode == BypassMode.EDGE_GESTURES &&
+            cfg.navHideStrategy == NavHideStrategy.HYPEROS_FSG_ZERO_INSET
+        ) {
+            val updatedCfg = cfg.copy(showBottomPill = v)
+            launch(Dispatchers.IO) {
+                NavBarGuard.applyFullScreenGestures(
+                    app,
+                    cfg.navHideStrategy,
+                    updatedCfg.effectiveHideSystemGestureLine,
+                    force = true
+                )
+                _snapshot.value = HyperOsDiagnostics.readSnapshot(app)
+            }
+        }
+    }
     fun setShowTouchZonesDebug(v: Boolean) = viewModelScope.launch { prefs.setShowTouchZonesDebug(v) }
     fun setEdgeWidthDp(dp: Int) = viewModelScope.launch { prefs.setEdgeWidthDp(dp) }
     fun setSideBottomOffsetDp(dp: Int) = viewModelScope.launch { prefs.setSideBottomOffsetDp(dp) }
@@ -171,8 +208,14 @@ class HyperFlowViewModel(application: Application) : AndroidViewModel(applicatio
         val cfg = prefs.configFlow.first()
         prefs.setHideGestureLine(v)
         if (cfg.enabled && cfg.bypassMode == BypassMode.EDGE_GESTURES) {
+            val updatedCfg = cfg.copy(hideGestureLine = v)
             launch(Dispatchers.IO) {
-                NavBarGuard.applyFullScreenGestures(app, cfg.navHideStrategy, v, force = true)
+                NavBarGuard.applyFullScreenGestures(
+                    app,
+                    cfg.navHideStrategy,
+                    updatedCfg.effectiveHideSystemGestureLine,
+                    force = true
+                )
                 _snapshot.value = HyperOsDiagnostics.readSnapshot(app)
             }
         }
@@ -188,7 +231,7 @@ class HyperFlowViewModel(application: Application) : AndroidViewModel(applicatio
             val res = NavBarGuard.applyFullScreenGestures(
                 app,
                 cfg.navHideStrategy,
-                cfg.hideGestureLine,
+                cfg.effectiveHideSystemGestureLine,
                 force = true
             )
             _lastNavMessage.value = res to false
@@ -217,5 +260,42 @@ class HyperFlowViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun requestShizukuPermission(): Boolean {
         return ShizukuNavController.requestPermission()
+    }
+
+    fun setShellAnimationsEnabled(v: Boolean) = viewModelScope.launch { prefs.setShellAnimationsEnabled(v) }
+    fun setAnimHomeCloseEnabled(v: Boolean) = viewModelScope.launch { prefs.setAnimHomeCloseEnabled(v) }
+    fun setAnimIconReturnEnabled(v: Boolean) = viewModelScope.launch { prefs.setAnimIconReturnEnabled(v) }
+    fun setAnimQuickSwitchEnabled(v: Boolean) = viewModelScope.launch { prefs.setAnimQuickSwitchEnabled(v) }
+    fun setAnimStyle(style: WindowAnimStyle) = viewModelScope.launch { prefs.setAnimStyle(style) }
+    fun setAnimDurationMs(ms: Int) = viewModelScope.launch { prefs.setAnimDurationMs(ms) }
+    fun setAnimCornerRadiusDp(dp: Int) = viewModelScope.launch { prefs.setAnimCornerRadiusDp(dp) }
+    fun setAutoAdaptStockLauncher(v: Boolean) = viewModelScope.launch { prefs.setAutoAdaptStockLauncher(v) }
+
+    fun resetSafeMode() {
+        viewModelScope.launch(Dispatchers.IO) {
+            HyperFlowSafetyGuard.clearSafeMode(app)
+            _safetyStatus.value = HyperFlowSafetyGuard.readSnapshot(app)
+        }
+    }
+
+    fun emergencyRestoreSystemNav() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val ok = HyperFlowSafetyGuard.restoreSystemNavigationSync(app)
+            if (!ok) {
+                NavBarGuard.restoreThreeButtonBar(app)
+            }
+            _snapshot.value = HyperOsDiagnostics.readSnapshot(app)
+            _safetyStatus.value = HyperFlowSafetyGuard.readSnapshot(app)
+        }
+    }
+
+    fun setSystemAnimScale(key: String, value: Float) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = AnimationScaleController.writeScale(app, key, value)
+            _systemAnimScales.value = AnimationScaleController.readScales(app)
+            if (res !is NavWriteResult.Success) {
+                _lastNavMessage.value = res to false
+            }
+        }
     }
 }
