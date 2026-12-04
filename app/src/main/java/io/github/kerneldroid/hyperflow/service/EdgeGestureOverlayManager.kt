@@ -30,6 +30,7 @@ import io.github.kerneldroid.hyperflow.data.HyperFlowConfig
 import io.github.kerneldroid.hyperflow.data.NavHideStrategy
 import io.github.kerneldroid.hyperflow.system.BottomGestureIntent
 import io.github.kerneldroid.hyperflow.system.CircleToSearchLauncher
+import io.github.kerneldroid.hyperflow.system.DefaultAssistantLauncher
 import io.github.kerneldroid.hyperflow.system.GestureTouchClassifier
 import io.github.kerneldroid.hyperflow.system.RecentAppTracker
 import io.github.kerneldroid.hyperflow.system.SideGestureIntent
@@ -152,10 +153,11 @@ class EdgeGestureOverlayManager(
         if (config.edgeBottomNav) {
             val allowCornerCts = config.circleToSearchEnabled &&
                 config.circleToSearchBinding == CircleToSearchBinding.CORNER_SWIPE
+            val allowCornerSwipe = config.edgeCornerAssistant || allowCornerCts
             val cornerExclusionPx = GestureTouchClassifier.computeBottomCornerExclusionPx(screenWidth, density)
-            // Narrow the bottom touch window when corner swipe is disabled so bottom-left and
-            // bottom-right corner taps pass natively to underlying apps and keyboards.
-            val bottomWindowWidth = if (allowCornerCts) {
+            // Narrow the bottom touch window when no corner diagonal gesture is enabled so
+            // bottom-left and bottom-right corner taps pass natively to apps and keyboards.
+            val bottomWindowWidth = if (allowCornerSwipe) {
                 WindowManager.LayoutParams.MATCH_PARENT
             } else {
                 (screenWidth - cornerExclusionPx * 2).coerceAtLeast((140 * density).toInt())
@@ -259,6 +261,10 @@ class EdgeGestureOverlayManager(
 
     private fun triggerCircleToSearch() {
         CircleToSearchLauncher.trigger(service, serviceScope)
+    }
+
+    private fun triggerDefaultAssistant() {
+        DefaultAssistantLauncher.trigger(service, serviceScope)
     }
 
     @SuppressLint("ViewConstructor")
@@ -566,6 +572,7 @@ class EdgeGestureOverlayManager(
             val cornerExclusionPx = GestureTouchClassifier.computeBottomCornerExclusionPx(screenWidth, density)
             val allowCornerCts = currentConfig.circleToSearchEnabled &&
                 currentConfig.circleToSearchBinding == CircleToSearchBinding.CORNER_SWIPE
+            val allowCornerSwipe = currentConfig.edgeCornerAssistant || allowCornerCts
 
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
@@ -620,7 +627,7 @@ class EdgeGestureOverlayManager(
                             touchSlopPx = touchSlopPx,
                             screenWidthPx = screenWidth,
                             cornerExclusionPx = cornerExclusionPx,
-                            allowCornerCts = allowCornerCts,
+                            allowCornerCts = allowCornerSwipe,
                             allowHorizontalSwitch = currentConfig.edgeQuickSwitch
                         )
                         intent = classified
@@ -726,7 +733,11 @@ class EdgeGestureOverlayManager(
                             val inwardDx = if (startX < screenWidth * 0.5f) dx else -dx
                             if (inwardDx >= thresholdPx * 0.65f && dyUp >= thresholdPx * 0.65f) {
                                 performLongHaptic(this)
-                                triggerCircleToSearch()
+                                if (currentConfig.edgeCornerAssistant) {
+                                    triggerDefaultAssistant()
+                                } else {
+                                    triggerCircleToSearch()
+                                }
                             }
                         }
                         BottomGestureIntent.HORIZONTAL_SWITCH -> {

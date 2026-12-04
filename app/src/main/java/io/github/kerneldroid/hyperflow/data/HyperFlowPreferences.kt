@@ -72,6 +72,7 @@ data class HyperFlowConfig(
     val edgeSideHoldRecents: Boolean = true,
     val edgeBottomNav: Boolean = true,
     val edgeQuickSwitch: Boolean = true,
+    val edgeCornerAssistant: Boolean = false,
     val circleToSearchEnabled: Boolean = true,
     val circleToSearchBinding: CircleToSearchBinding = CircleToSearchBinding.BOTTOM_HOLD,
     val edgeLandscapeGuard: Boolean = true,
@@ -105,6 +106,7 @@ class HyperFlowPreferences(private val context: Context) {
             edgeSideHoldRecents = prefs[KEY_EDGE_SIDE_HOLD_RECENTS] ?: true,
             edgeBottomNav = prefs[KEY_EDGE_BOTTOM_NAV] ?: true,
             edgeQuickSwitch = prefs[KEY_EDGE_QUICK_SWITCH] ?: true,
+            edgeCornerAssistant = prefs[KEY_EDGE_CORNER_ASSISTANT] ?: false,
             circleToSearchEnabled = prefs[KEY_CTS_ENABLED] ?: true,
             circleToSearchBinding = CircleToSearchBinding.fromId(prefs[KEY_CTS_BINDING]),
             edgeLandscapeGuard = prefs[KEY_EDGE_LANDSCAPE_GUARD] ?: true,
@@ -135,6 +137,7 @@ class HyperFlowPreferences(private val context: Context) {
     suspend fun setEdgeSideHoldRecents(value: Boolean) = update { it[KEY_EDGE_SIDE_HOLD_RECENTS] = value }
     suspend fun setEdgeBottomNav(value: Boolean) = update { it[KEY_EDGE_BOTTOM_NAV] = value }
     suspend fun setEdgeQuickSwitch(value: Boolean) = update { it[KEY_EDGE_QUICK_SWITCH] = value }
+    suspend fun setEdgeCornerAssistant(value: Boolean) = update { it[KEY_EDGE_CORNER_ASSISTANT] = value }
     suspend fun setCircleToSearchEnabled(value: Boolean) = update { it[KEY_CTS_ENABLED] = value }
     suspend fun setCircleToSearchBinding(binding: CircleToSearchBinding) = update { it[KEY_CTS_BINDING] = binding.id }
     suspend fun setEdgeLandscapeGuard(value: Boolean) = update { it[KEY_EDGE_LANDSCAPE_GUARD] = value }
@@ -168,6 +171,7 @@ class HyperFlowPreferences(private val context: Context) {
         private val KEY_EDGE_SIDE_HOLD_RECENTS = booleanPreferencesKey("edge_side_hold_recents")
         private val KEY_EDGE_BOTTOM_NAV = booleanPreferencesKey("edge_bottom_nav")
         private val KEY_EDGE_QUICK_SWITCH = booleanPreferencesKey("edge_quick_switch")
+        private val KEY_EDGE_CORNER_ASSISTANT = booleanPreferencesKey("edge_corner_assistant")
         private val KEY_CTS_ENABLED = booleanPreferencesKey("cts_enabled")
         private val KEY_CTS_BINDING = stringPreferencesKey("cts_binding")
         private val KEY_EDGE_LANDSCAPE_GUARD = booleanPreferencesKey("edge_landscape_guard")

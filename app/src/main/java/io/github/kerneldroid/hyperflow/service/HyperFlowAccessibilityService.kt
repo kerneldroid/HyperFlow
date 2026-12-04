@@ -49,11 +49,18 @@ class HyperFlowAccessibilityService : AccessibilityService() {
         val edgeVisualPill: Boolean,
         val showBottomPill: Boolean,
         val showTouchZonesDebug: Boolean,
+        val edgeCornerAssistant: Boolean,
         val circleToSearchEnabled: Boolean,
         val circleToSearchBinding: CircleToSearchBinding,
         val edgeWidthDp: Int,
         val sideBottomOffsetDp: Int,
         val bottomHeightDp: Int
+    )
+
+    private data class NavGuardSignature(
+        val active: Boolean,
+        val navHideStrategy: NavHideStrategy,
+        val hideGestureLine: Boolean
     )
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -66,6 +73,7 @@ class HyperFlowAccessibilityService : AccessibilityService() {
     private var config: HyperFlowConfig = HyperFlowConfig()
 
     private var lastOverlaySignature: OverlayLayoutSignature? = null
+    private var lastNavGuardSignature: NavGuardSignature? = null
     private var lastOrientation: Int = Configuration.ORIENTATION_UNDEFINED
     private var lastScreenWidthDp: Int = 0
     private var lastScreenHeightDp: Int = 0
@@ -262,6 +270,7 @@ class HyperFlowAccessibilityService : AccessibilityService() {
             edgeVisualPill = cfg.edgeVisualPill,
             showBottomPill = cfg.showBottomPill,
             showTouchZonesDebug = cfg.showTouchZonesDebug,
+            edgeCornerAssistant = cfg.edgeCornerAssistant,
             circleToSearchEnabled = cfg.circleToSearchEnabled,
             circleToSearchBinding = cfg.circleToSearchBinding,
             edgeWidthDp = cfg.edgeWidthDp,
@@ -304,22 +313,31 @@ class HyperFlowAccessibilityService : AccessibilityService() {
 
         syncOverlay(cfg, active = edgeActive, forceRebuild = false)
 
-        if (cfg.enabled && cfg.bypassMode == BypassMode.EDGE_GESTURES && cfg.navGuardAutoRecover) {
-            NavBarGuard.startWatchdogGuard(
-                applicationContext,
-                serviceScope,
-                cfg.navHideStrategy,
-                cfg.hideGestureLine
-            )
-            serviceScope.launch(Dispatchers.IO) {
-                NavBarGuard.applyFullScreenGestures(
+        val navGuardActive = cfg.enabled && cfg.bypassMode == BypassMode.EDGE_GESTURES && cfg.navGuardAutoRecover
+        val navGuardSignature = NavGuardSignature(
+            active = navGuardActive,
+            navHideStrategy = cfg.navHideStrategy,
+            hideGestureLine = cfg.hideGestureLine
+        )
+        if (navGuardSignature != lastNavGuardSignature) {
+            lastNavGuardSignature = navGuardSignature
+            if (navGuardActive) {
+                NavBarGuard.startWatchdogGuard(
                     applicationContext,
+                    serviceScope,
                     cfg.navHideStrategy,
                     cfg.hideGestureLine
                 )
+                serviceScope.launch(Dispatchers.IO) {
+                    NavBarGuard.applyFullScreenGestures(
+                        applicationContext,
+                        cfg.navHideStrategy,
+                        cfg.hideGestureLine
+                    )
+                }
+            } else {
+                NavBarGuard.stopWatchdogGuard(applicationContext)
             }
-        } else {
-            NavBarGuard.stopWatchdogGuard(applicationContext)
         }
     }
 

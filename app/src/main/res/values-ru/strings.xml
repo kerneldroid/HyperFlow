@@ -193,4 +193,23 @@
     <string name="about_backend_title">Бэкенд привилегий</string>
     <string name="about_license_title">Лицензия</string>
     <string name="about_license_value">Apache-2.0</string>
+
+    <!-- Subpages & Pixel Corner Assistant -->
+    <string name="section_features">Функции</string>
+    <string name="subpage_nav_bar_summary">Режим отступа, автовосстановление и системная полоса</string>
+    <string name="subpage_gestures_title">Жесты и зоны касания</string>
+    <string name="subpage_gestures_summary">Боковой «Назад», нижняя панель, вибро и размеры зон</string>
+    <string name="subpage_assistant_title">Ассистент и Circle to Search</string>
+    <string name="subpage_assistant_summary">Свайп из углов как на Pixel и Circle to Search</string>
+    <string name="subpage_redirect_summary">Запуск при разблокировке, защита Недавних и задержка</string>
+    <string name="subpage_system_title">Система и разрешения</string>
+    <string name="subpage_system_summary">Спецвозможности, батарея, ADB, бэкенд и диагностика</string>
+    <string name="section_diagnostics">Диагностика</string>
+    <string name="section_assistant">Цифровой ассистент</string>
+    <string name="corner_assistant_title">Свайп из углов для ассистента</string>
+    <string name="corner_assistant_summary">Диагональный свайп из нижних углов открывает ассистента по умолчанию (например, Gemini)</string>
+    <string name="badge_inset_24">24dp</string>
+    <string name="badge_inset_0">0dp</string>
+    <string name="badge_on">Вкл.</string>
+    <string name="badge_off">Выкл.</string>
 </resources>

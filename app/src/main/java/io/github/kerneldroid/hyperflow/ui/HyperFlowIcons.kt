@@ -448,6 +448,79 @@ object HyperFlowIcons {
         }
     }
 
+    val AssistantRounded: ImageVector by lazy {
+        icon("AssistantRounded") {
+            path(
+                fill = null,
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(12f, 3f)
+                curveTo(12.6f, 8.2f, 15.8f, 11.4f, 21f, 12f)
+                curveTo(15.8f, 12.6f, 12.6f, 15.8f, 12f, 21f)
+                curveTo(11.4f, 15.8f, 8.2f, 12.6f, 3f, 12f)
+                curveTo(8.2f, 11.4f, 11.4f, 8.2f, 12f, 3f)
+                close()
+            }
+        }
+    }
+
+    val NavigationBarRounded: ImageVector by lazy {
+        icon("NavigationBarRounded") {
+            path(
+                fill = null,
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(5f, 4f)
+                horizontalLineTo(19f)
+                arcTo(2f, 2f, 0f, false, true, 21f, 6f)
+                verticalLineTo(18f)
+                arcTo(2f, 2f, 0f, false, true, 19f, 20f)
+                horizontalLineTo(5f)
+                arcTo(2f, 2f, 0f, false, true, 3f, 18f)
+                verticalLineTo(6f)
+                arcTo(2f, 2f, 0f, false, true, 5f, 4f)
+                close()
+                moveTo(8.5f, 16.5f)
+                horizontalLineTo(15.5f)
+            }
+        }
+    }
+
+    val TuneRounded: ImageVector by lazy {
+        icon("TuneRounded") {
+            path(
+                fill = null,
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(4f, 7f)
+                horizontalLineTo(10f)
+                moveTo(14f, 7f)
+                horizontalLineTo(20f)
+                moveTo(12f, 9.2f)
+                arcTo(2.2f, 2.2f, 0f, true, false, 12f, 4.8f)
+                arcTo(2.2f, 2.2f, 0f, true, false, 12f, 9.2f)
+                close()
+                moveTo(4f, 17f)
+                horizontalLineTo(14f)
+                moveTo(18f, 17f)
+                horizontalLineTo(20f)
+                moveTo(16f, 19.2f)
+                arcTo(2.2f, 2.2f, 0f, true, false, 16f, 14.8f)
+                arcTo(2.2f, 2.2f, 0f, true, false, 16f, 19.2f)
+                close()
+            }
+        }
+    }
+
     val InfoRounded: ImageVector by lazy {
         icon("InfoRounded") {
             path(

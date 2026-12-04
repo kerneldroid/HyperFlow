@@ -193,4 +193,23 @@
     <string name="about_backend_title">Privilege backend</string>
     <string name="about_license_title">License</string>
     <string name="about_license_value">Apache-2.0</string>
+
+    <!-- Subpages & Pixel Corner Assistant -->
+    <string name="section_features">Features</string>
+    <string name="subpage_nav_bar_summary">Inset strategy, auto-reapply, and system pill</string>
+    <string name="subpage_gestures_title">Gestures &amp; touch zones</string>
+    <string name="subpage_gestures_summary">Edge back, bottom bar, haptics, and zone sizes</string>
+    <string name="subpage_assistant_title">Assistant &amp; Circle to Search</string>
+    <string name="subpage_assistant_summary">Pixel corner swipe and Circle to Search</string>
+    <string name="subpage_redirect_summary">Unlock trigger, Recents guard, and delay</string>
+    <string name="subpage_system_title">System &amp; permissions</string>
+    <string name="subpage_system_summary">Accessibility, battery, ADB, backend, and diagnostics</string>
+    <string name="section_diagnostics">Diagnostics</string>
+    <string name="section_assistant">Digital assistant</string>
+    <string name="corner_assistant_title">Corner swipe for assistant</string>
+    <string name="corner_assistant_summary">Swipe diagonally inward from either bottom corner to open your default assistant (e.g. Gemini)</string>
+    <string name="badge_inset_24">24dp</string>
+    <string name="badge_inset_0">0dp</string>
+    <string name="badge_on">On</string>
+    <string name="badge_off">Off</string>
 </resources>

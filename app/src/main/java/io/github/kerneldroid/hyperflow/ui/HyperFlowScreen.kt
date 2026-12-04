@@ -20,6 +20,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,12 +36,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -65,6 +65,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.kerneldroid.hyperflow.BuildConfig
 import io.github.kerneldroid.hyperflow.R
 import io.github.kerneldroid.hyperflow.data.AppThemeMode
@@ -84,6 +85,7 @@ import io.github.kerneldroid.hyperflow.system.NavWriteResult
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
@@ -99,9 +101,21 @@ import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
 import top.yukonga.miuix.kmp.preference.SliderPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.utils.overScrollVertical
+import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 import kotlin.math.roundToInt
 
 private val HyperOsDecelEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+
+private enum class HyperFlowSubPage {
+    NONE,
+    NAV_BAR,
+    GESTURES,
+    ASSISTANT,
+    REDIRECT,
+    SYSTEM,
+    ABOUT
+}
 
 @Composable
 fun HyperFlowRootScreen(viewModel: HyperFlowViewModel) {
@@ -113,11 +127,15 @@ fun HyperFlowRootScreen(viewModel: HyperFlowViewModel) {
     val coroutineScope = rememberCoroutineScope()
 
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
-    var showAbout by rememberSaveable { mutableStateOf(false) }
+    var activeSubPage by rememberSaveable { mutableStateOf(HyperFlowSubPage.NONE) }
     val scrollBehavior = MiuixScrollBehavior()
 
-    BackHandler(enabled = showAbout) {
-        showAbout = false
+    BackHandler(enabled = activeSubPage != HyperFlowSubPage.NONE) {
+        activeSubPage = HyperFlowSubPage.NONE
+    }
+
+    LaunchedEffect(activeSubPage, pagerState.currentPage) {
+        scrollBehavior.state.heightOffset = 0f
     }
 
     LaunchedEffect(navMessage) {
@@ -139,11 +157,21 @@ fun HyperFlowRootScreen(viewModel: HyperFlowViewModel) {
         viewModel.clearNavMessage()
     }
 
-    val topTitle = when {
-        showAbout -> stringResource(R.string.about_title)
-        pagerState.currentPage == 0 -> stringResource(R.string.app_name)
-        else -> stringResource(R.string.tab_settings)
+    val topTitle = when (activeSubPage) {
+        HyperFlowSubPage.NONE -> if (pagerState.currentPage == 0) {
+            stringResource(R.string.app_name)
+        } else {
+            stringResource(R.string.tab_settings)
+        }
+        HyperFlowSubPage.NAV_BAR -> stringResource(R.string.section_nav_bar)
+        HyperFlowSubPage.GESTURES -> stringResource(R.string.subpage_gestures_title)
+        HyperFlowSubPage.ASSISTANT -> stringResource(R.string.subpage_assistant_title)
+        HyperFlowSubPage.REDIRECT -> stringResource(R.string.section_redirect)
+        HyperFlowSubPage.SYSTEM -> stringResource(R.string.subpage_system_title)
+        HyperFlowSubPage.ABOUT -> stringResource(R.string.about_title)
     }
+
+    val isSubPage = activeSubPage != HyperFlowSubPage.NONE
 
     HyperFlowTheme(themeMode = config.themeMode) {
         Scaffold(
@@ -153,7 +181,7 @@ fun HyperFlowRootScreen(viewModel: HyperFlowViewModel) {
                     scrollBehavior = scrollBehavior,
                     navigationIcon = {
                         AnimatedVisibility(
-                            visible = showAbout,
+                            visible = isSubPage,
                             enter = fadeIn(tween(220, easing = HyperOsDecelEasing)) +
                                 scaleIn(
                                     initialScale = 0.85f,
@@ -163,7 +191,7 @@ fun HyperFlowRootScreen(viewModel: HyperFlowViewModel) {
                                 scaleOut(targetScale = 0.85f, animationSpec = tween(160))
                         ) {
                             IconButton(
-                                onClick = { showAbout = false },
+                                onClick = { activeSubPage = HyperFlowSubPage.NONE },
                                 modifier = Modifier.padding(start = 8.dp)
                             ) {
                                 Icon(
@@ -178,7 +206,7 @@ fun HyperFlowRootScreen(viewModel: HyperFlowViewModel) {
             },
             bottomBar = {
                 AnimatedVisibility(
-                    visible = !showAbout,
+                    visible = !isSubPage,
                     enter = slideInVertically(
                         animationSpec = tween(260, easing = HyperOsDecelEasing)
                     ) { it } + fadeIn(tween(220)),
@@ -219,65 +247,102 @@ fun HyperFlowRootScreen(viewModel: HyperFlowViewModel) {
         ) { innerPadding ->
             val listModifier = Modifier
                 .fillMaxSize()
+                .scrollEndHaptic()
+                .overScrollVertical()
                 .nestedScroll(scrollBehavior.nestedScrollConnection)
 
             AnimatedContent(
-                targetState = showAbout,
+                targetState = activeSubPage,
                 transitionSpec = {
-                    if (targetState) {
-                        (slideInHorizontally(
-                            animationSpec = tween(320, easing = HyperOsDecelEasing)
-                        ) { fullWidth -> fullWidth / 3 } +
-                            fadeIn(tween(240, easing = HyperOsDecelEasing))) togetherWith
-                            (slideOutHorizontally(
-                                animationSpec = tween(320, easing = HyperOsDecelEasing)
-                            ) { fullWidth -> -fullWidth / 6 } +
-                                fadeOut(tween(180)))
-                    } else {
+                    val enteringSubPage = targetState != HyperFlowSubPage.NONE
+                    if (enteringSubPage) {
                         (slideInHorizontally(
                             animationSpec = tween(300, easing = HyperOsDecelEasing)
-                        ) { fullWidth -> -fullWidth / 6 } +
+                        ) { fullWidth -> fullWidth / 3 } +
                             fadeIn(tween(220, easing = HyperOsDecelEasing))) togetherWith
                             (slideOutHorizontally(
                                 animationSpec = tween(300, easing = HyperOsDecelEasing)
+                            ) { fullWidth -> -fullWidth / 6 } +
+                                fadeOut(tween(160)))
+                    } else {
+                        (slideInHorizontally(
+                            animationSpec = tween(280, easing = HyperOsDecelEasing)
+                        ) { fullWidth -> -fullWidth / 6 } +
+                            fadeIn(tween(220, easing = HyperOsDecelEasing))) togetherWith
+                            (slideOutHorizontally(
+                                animationSpec = tween(280, easing = HyperOsDecelEasing)
                             ) { fullWidth -> fullWidth / 3 } +
-                                fadeOut(tween(180)))
+                                fadeOut(tween(160)))
                     }
                 },
-                label = "HyperFlowPageTransition"
-            ) { isAbout ->
-                if (isAbout) {
-                    AboutScreen(
+                label = "HyperFlowRouteTransition"
+            ) { page ->
+                when (page) {
+                    HyperFlowSubPage.NONE -> {
+                        HorizontalPager(
+                            state = pagerState,
+                            beyondViewportPageCount = 1,
+                            modifier = Modifier.fillMaxSize()
+                        ) { tabIndex ->
+                            if (tabIndex == 0) {
+                                LauncherOverviewTab(
+                                    config = config,
+                                    snapshot = snapshot,
+                                    launchers = launchers,
+                                    viewModel = viewModel,
+                                    onOpenSubPage = { activeSubPage = it },
+                                    modifier = listModifier,
+                                    contentPadding = innerPadding
+                                )
+                            } else {
+                                SettingsOverviewTab(
+                                    config = config,
+                                    snapshot = snapshot,
+                                    viewModel = viewModel,
+                                    onOpenSubPage = { activeSubPage = it },
+                                    modifier = listModifier,
+                                    contentPadding = innerPadding
+                                )
+                            }
+                        }
+                    }
+                    HyperFlowSubPage.NAV_BAR -> NavBarSubScreen(
+                        config = config,
+                        snapshot = snapshot,
+                        viewModel = viewModel,
+                        modifier = listModifier,
+                        contentPadding = innerPadding
+                    )
+                    HyperFlowSubPage.GESTURES -> GesturesSubScreen(
+                        config = config,
+                        viewModel = viewModel,
+                        modifier = listModifier,
+                        contentPadding = innerPadding
+                    )
+                    HyperFlowSubPage.ASSISTANT -> AssistantSubScreen(
+                        config = config,
+                        snapshot = snapshot,
+                        viewModel = viewModel,
+                        modifier = listModifier,
+                        contentPadding = innerPadding
+                    )
+                    HyperFlowSubPage.REDIRECT -> RedirectSubScreen(
+                        config = config,
+                        viewModel = viewModel,
+                        modifier = listModifier,
+                        contentPadding = innerPadding
+                    )
+                    HyperFlowSubPage.SYSTEM -> SystemSubScreen(
+                        snapshot = snapshot,
+                        viewModel = viewModel,
+                        modifier = listModifier,
+                        contentPadding = innerPadding
+                    )
+                    HyperFlowSubPage.ABOUT -> AboutScreen(
                         snapshot = snapshot,
                         modifier = listModifier,
                         contentPadding = innerPadding
                     )
-                } else {
-                    HorizontalPager(
-                        state = pagerState,
-                        beyondViewportPageCount = 1,
-                        modifier = Modifier.fillMaxSize()
-                    ) { page ->
-                        if (page == 0) {
-                            LauncherTab(
-                                config = config,
-                                snapshot = snapshot,
-                                launchers = launchers,
-                                viewModel = viewModel,
-                                modifier = listModifier,
-                                contentPadding = innerPadding
-                            )
-                        } else {
-                            SettingsTab(
-                                config = config,
-                                snapshot = snapshot,
-                                viewModel = viewModel,
-                                onOpenAbout = { showAbout = true },
-                                modifier = listModifier,
-                                contentPadding = innerPadding
-                            )
-                        }
-                    }
                 }
             }
         }
@@ -297,20 +362,125 @@ private fun PrefIcon(imageVector: ImageVector) {
 }
 
 @Composable
-private fun LauncherTab(
+private fun EndValueLabel(text: String) {
+    Text(
+        text = text,
+        style = MiuixTheme.textStyles.body2,
+        color = MiuixTheme.colorScheme.onSurfaceVariantActions
+    )
+}
+
+/**
+ * Minimalist outlined circular status glyph: transparent fill, rounded stroke ring with a clean
+ * checkmark when active or a cross when paused/disabled.
+ */
+@Composable
+private fun StatusCircleGlyph(
+    active: Boolean,
+    isError: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val dark = isSystemInDarkTheme()
+    val strokeColor = when {
+        active -> if (dark) Color(0xFF34D399) else Color(0xFF16A34A)
+        isError -> MiuixTheme.colorScheme.error
+        else -> MiuixTheme.colorScheme.onSurfaceVariantSummary
+    }
+
+    Canvas(modifier = modifier.size(22.dp)) {
+        val strokePx = 1.85.dp.toPx()
+        val radius = (size.minDimension - strokePx) * 0.5f
+        val center = Offset(size.width * 0.5f, size.height * 0.5f)
+
+        drawCircle(
+            color = strokeColor,
+            radius = radius,
+            center = center,
+            style = Stroke(width = strokePx)
+        )
+
+        if (active) {
+            val checkPath = Path().apply {
+                moveTo(size.width * 0.31f, size.height * 0.51f)
+                lineTo(size.width * 0.45f, size.height * 0.65f)
+                lineTo(size.width * 0.70f, size.height * 0.37f)
+            }
+            drawPath(
+                path = checkPath,
+                color = strokeColor,
+                style = Stroke(
+                    width = strokePx,
+                    cap = StrokeCap.Round,
+                    join = StrokeJoin.Round
+                )
+            )
+        } else {
+            val inset = size.width * 0.34f
+            val far = size.width * 0.66f
+            drawLine(
+                color = strokeColor,
+                start = Offset(inset, inset),
+                end = Offset(far, far),
+                strokeWidth = strokePx,
+                cap = StrokeCap.Round
+            )
+            drawLine(
+                color = strokeColor,
+                start = Offset(far, inset),
+                end = Offset(inset, far),
+                strokeWidth = strokePx,
+                cap = StrokeCap.Round
+            )
+        }
+    }
+}
+
+/**
+ * Lag-free MIUIX slider wrapper that tracks finger movement in local Compose state and commits
+ * to DataStore only on release, preventing repeated disk writes and overlay window rebuilds.
+ */
+@Composable
+private fun SmoothSliderPreference(
+    value: Int,
+    valueRange: ClosedFloatingPointRange<Float>,
+    title: String,
+    formatValue: (Int) -> String,
+    onValueCommitted: (Int) -> Unit
+) {
+    var draftValue by remember(value) { mutableFloatStateOf(value.toFloat()) }
+    val displayInt = draftValue.roundToInt()
+
+    SliderPreference(
+        value = draftValue,
+        onValueChange = { draftValue = it },
+        onValueChangeFinished = {
+            val snapped = draftValue.roundToInt()
+            if (snapped != value) {
+                onValueCommitted(snapped)
+            }
+        },
+        valueRange = valueRange,
+        title = title,
+        endActions = { EndValueLabel(formatValue(displayInt)) }
+    )
+}
+
+@Composable
+private fun LauncherOverviewTab(
     config: HyperFlowConfig,
     snapshot: HyperOsStateSnapshot,
     launchers: List<LauncherAppInfo>,
     viewModel: HyperFlowViewModel,
+    onOpenSubPage: (HyperFlowSubPage) -> Unit,
     modifier: Modifier,
     contentPadding: PaddingValues
 ) {
     val context = LocalContext.current
-    val backendName = snapshot.privilegeBackendName
     val targetLauncherLabel = launchers.firstOrNull {
         it.packageName == config.targetLauncherPackage
     }?.label
 
+    val isServiceActive = snapshot.accessibilityEnabled && config.enabled
     val statusTitle = when {
         !snapshot.accessibilityEnabled -> stringResource(R.string.status_accessibility_off)
         config.enabled -> stringResource(R.string.status_active)
@@ -329,37 +499,6 @@ private fun LauncherTab(
         else -> stringResource(R.string.status_edge_active)
     }
 
-    val dotColor = when {
-        !snapshot.accessibilityEnabled -> MiuixTheme.colorScheme.error
-        config.enabled -> MiuixTheme.colorScheme.primary
-        else -> MiuixTheme.colorScheme.onSurfaceVariantSummary
-    }
-
-    val hasNavPrivilege = snapshot.writeSecureSettingsGranted ||
-        snapshot.shizukuStatus == ShizukuStatus.AUTHORIZED
-
-    val cts = snapshot.circleToSearch
-    val ctsStatusText = when (cts.availability) {
-        CircleToSearchAvailability.READY_HELPER -> stringResource(R.string.cts_status_ready_helper)
-        CircleToSearchAvailability.READY_SYSTEM -> if (cts.hasContextualSearchFeature) {
-            stringResource(R.string.cts_status_ready_system)
-        } else {
-            stringResource(R.string.cts_status_ready_google)
-        }
-        CircleToSearchAvailability.NEEDS_DEFAULT_ASSISTANT ->
-            stringResource(R.string.cts_status_need_assistant)
-        CircleToSearchAvailability.GOOGLE_NOT_INSTALLED ->
-            stringResource(R.string.cts_status_no_google)
-        CircleToSearchAvailability.NOT_SUPPORTED ->
-            stringResource(R.string.cts_status_unsupported)
-    }
-    val ctsStatusColor = when (cts.availability) {
-        CircleToSearchAvailability.READY_SYSTEM,
-        CircleToSearchAvailability.READY_HELPER -> MiuixTheme.colorScheme.primary
-        CircleToSearchAvailability.NEEDS_DEFAULT_ASSISTANT -> MiuixTheme.colorScheme.onSurfaceVariantSummary
-        else -> MiuixTheme.colorScheme.error
-    }
-
     LazyColumn(
         modifier = modifier,
         contentPadding = PaddingValues(
@@ -372,13 +511,11 @@ private fun LauncherTab(
     ) {
         item {
             Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp)) {
+                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(10.dp)
-                                .clip(CircleShape)
-                                .background(dotColor)
+                        StatusCircleGlyph(
+                            active = isServiceActive,
+                            isError = !snapshot.accessibilityEnabled
                         )
                         Spacer(modifier = Modifier.width(10.dp))
                         Text(
@@ -404,6 +541,7 @@ private fun LauncherTab(
                     }
                 }
                 if (snapshot.accessibilityEnabled) {
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                     SwitchPreference(
                         title = stringResource(R.string.master_switch_title),
                         checked = config.enabled,
@@ -428,12 +566,6 @@ private fun LauncherTab(
                     val selectedIdx = launchers.indexOfFirst {
                         it.packageName == config.targetLauncherPackage
                     }.coerceAtLeast(0)
-
-                    LaunchedEffect(launchers, config.targetLauncherPackage) {
-                        if (config.targetLauncherPackage.isBlank() && launchers.isNotEmpty()) {
-                            viewModel.setTargetLauncher(launchers.first().packageName)
-                        }
-                    }
 
                     OverlayDropdownPreference(
                         title = stringResource(R.string.launcher_picker_title),
@@ -493,269 +625,56 @@ private fun LauncherTab(
             }
         }
 
-        if (config.bypassMode == BypassMode.NATIVE_BRIDGE) {
-            item {
-                SmallTitle(text = stringResource(R.string.section_redirect))
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    SwitchPreference(
-                        title = stringResource(R.string.redirect_unlock_title),
-                        summary = stringResource(R.string.redirect_unlock_summary),
-                        checked = config.redirectOnUnlock,
-                        onCheckedChange = { viewModel.setRedirectOnUnlock(it) }
-                    )
-                    SwitchPreference(
-                        title = stringResource(R.string.redirect_recents_title),
-                        summary = stringResource(R.string.redirect_recents_summary),
-                        checked = config.smartRecentsGuard,
-                        onCheckedChange = { viewModel.setSmartRecentsGuard(it) }
-                    )
-                    SliderPreference(
-                        value = config.redirectDelayMs.toFloat(),
-                        onValueChange = { viewModel.setRedirectDelayMs(it.roundToInt()) },
-                        valueRange = 0f..400f,
-                        title = stringResource(R.string.redirect_delay_title),
-                        summary = stringResource(R.string.redirect_delay_value, config.redirectDelayMs)
-                    )
-                }
-            }
-        } else {
-            item {
-                SmallTitle(text = stringResource(R.string.section_nav_bar))
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    if (!hasNavPrivilege) {
-                        ArrowPreference(
-                            title = stringResource(R.string.nav_need_priv_title),
-                            summary = stringResource(R.string.nav_need_priv_summary, backendName),
-                            startAction = { PrefIcon(HyperFlowIcons.KeyRounded) },
-                            onClick = { copyAdbCommand(context) }
-                        )
-                    }
-                    val strategyOptions = listOf(
-                        stringResource(R.string.nav_strategy_aosp_inset),
-                        stringResource(R.string.nav_strategy_fsg_zero)
-                    )
-                    val strategyIdx = if (config.navHideStrategy == NavHideStrategy.AOSP_GESTURAL_INSET) 0 else 1
-                    OverlayDropdownPreference(
-                        title = stringResource(R.string.nav_strategy_title),
-                        summary = if (strategyIdx == 0) {
-                            stringResource(R.string.nav_strategy_aosp_summary)
-                        } else {
-                            stringResource(R.string.nav_strategy_fsg_summary)
+        item {
+            SmallTitle(text = stringResource(R.string.section_features))
+            Card(modifier = Modifier.fillMaxWidth()) {
+                if (config.bypassMode == BypassMode.NATIVE_BRIDGE) {
+                    ArrowPreference(
+                        title = stringResource(R.string.section_redirect),
+                        summary = stringResource(R.string.subpage_redirect_summary),
+                        startAction = { PrefIcon(HyperFlowIcons.SwipeUpRounded) },
+                        endActions = {
+                            EndValueLabel(stringResource(R.string.redirect_delay_value, config.redirectDelayMs))
                         },
-                        items = strategyOptions,
-                        selectedIndex = strategyIdx,
-                        onSelectedIndexChange = { idx ->
-                            viewModel.setNavHideStrategy(
-                                if (idx == 0) NavHideStrategy.AOSP_GESTURAL_INSET
-                                else NavHideStrategy.HYPEROS_FSG_ZERO_INSET
-                            )
-                        }
+                        onClick = { onOpenSubPage(HyperFlowSubPage.REDIRECT) }
                     )
-                    SwitchPreference(
-                        title = stringResource(R.string.nav_auto_hide_title),
-                        summary = stringResource(R.string.nav_auto_hide_summary),
-                        checked = config.navGuardAutoRecover,
-                        onCheckedChange = { viewModel.setNavGuardAutoRecover(it) }
-                    )
-                    if (config.navHideStrategy == NavHideStrategy.AOSP_GESTURAL_INSET) {
-                        Text(
-                            text = stringResource(R.string.nav_strategy_aosp_note),
-                            style = MiuixTheme.textStyles.footnote1,
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
-                        )
+                } else {
+                    val navBadge = if (config.navHideStrategy == NavHideStrategy.AOSP_GESTURAL_INSET) {
+                        stringResource(R.string.badge_inset_24)
                     } else {
-                        SwitchPreference(
-                            title = stringResource(R.string.nav_hide_pill_title),
-                            summary = stringResource(R.string.nav_hide_pill_summary),
-                            checked = config.hideGestureLine,
-                            onCheckedChange = { viewModel.setHideGestureLine(it) }
-                        )
+                        stringResource(R.string.badge_inset_0)
                     }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        TextButton(
-                            text = stringResource(R.string.nav_apply_now),
-                            onClick = { viewModel.applyFullScreenNow() },
-                            modifier = Modifier.weight(1f),
-                            colors = ButtonDefaults.textButtonColorsPrimary()
-                        )
-                        TextButton(
-                            text = stringResource(R.string.nav_restore_buttons),
-                            onClick = { viewModel.restoreThreeButtonNow() },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
-            }
+                    val gesturesAnyOn = config.edgeLeftBack || config.edgeRightBack || config.edgeBottomNav
+                    val assistantAnyOn = config.edgeCornerAssistant || config.circleToSearchEnabled
 
-            // Circle to Search Card with live detection & test button
-            item {
-                SmallTitle(text = stringResource(R.string.section_cts))
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 6.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(ctsStatusColor.copy(alpha = 0.10f))
-                            .padding(horizontal = 12.dp, vertical = 9.dp)
-                    ) {
-                        Text(
-                            text = ctsStatusText,
-                            style = MiuixTheme.textStyles.footnote1,
-                            color = ctsStatusColor,
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
-
-                    SwitchPreference(
-                        title = stringResource(R.string.cts_enable_title),
-                        summary = stringResource(R.string.cts_enable_summary),
-                        startAction = { PrefIcon(HyperFlowIcons.SearchRounded) },
-                        checked = config.circleToSearchEnabled,
-                        onCheckedChange = { viewModel.setCircleToSearchEnabled(it) }
+                    ArrowPreference(
+                        title = stringResource(R.string.section_nav_bar),
+                        summary = stringResource(R.string.subpage_nav_bar_summary),
+                        startAction = { PrefIcon(HyperFlowIcons.NavigationBarRounded) },
+                        endActions = { EndValueLabel(navBadge) },
+                        onClick = { onOpenSubPage(HyperFlowSubPage.NAV_BAR) }
                     )
-
-                    if (!cts.googleIsDefaultAssistant && cts.googleAppInstalled) {
-                        ArrowPreference(
-                            title = stringResource(R.string.cts_assistant_settings_title),
-                            summary = stringResource(R.string.cts_assistant_settings_summary),
-                            onClick = { HyperOsDiagnostics.openDefaultAssistantSettings(context) }
-                        )
-                    }
-
-                    if (config.circleToSearchEnabled) {
-                        val bindings = listOf(
-                            CircleToSearchBinding.BOTTOM_HOLD to stringResource(R.string.cts_binding_bottom_hold),
-                            CircleToSearchBinding.CORNER_SWIPE to stringResource(R.string.cts_binding_corner_swipe),
-                            CircleToSearchBinding.SIDE_HOLD to stringResource(R.string.cts_binding_side_hold)
-                        )
-                        val selectedIdx = bindings.indexOfFirst {
-                            it.first == config.circleToSearchBinding
-                        }.coerceAtLeast(0)
-                        OverlayDropdownPreference(
-                            title = stringResource(R.string.cts_binding_title),
-                            items = bindings.map { it.second },
-                            selectedIndex = selectedIdx,
-                            onSelectedIndexChange = { idx ->
-                                bindings.getOrNull(idx)?.let { viewModel.setCircleToSearchBinding(it.first) }
-                            }
-                        )
-                        Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                            TextButton(
-                                text = stringResource(R.string.cts_test_now),
-                                onClick = {
-                                    viewModel.testCircleToSearch { method ->
-                                        val msgRes = when (method) {
-                                            CircleToSearchTriggerMethod.HELPER_APP -> R.string.cts_test_via_helper
-                                            CircleToSearchTriggerMethod.CONTEXTUAL_SEARCH_BINDER -> R.string.cts_test_via_system
-                                            CircleToSearchTriggerMethod.VOICE_INTERACTION_SERVICE -> R.string.cts_test_via_vis
-                                            CircleToSearchTriggerMethod.ASSIST_INTENT -> R.string.cts_test_via_assist
-                                            CircleToSearchTriggerMethod.UNAVAILABLE -> R.string.cts_test_unavailable
-                                        }
-                                        Toast.makeText(context, msgRes, Toast.LENGTH_SHORT).show()
-                                    }
-                                },
-                                modifier = Modifier.fillMaxWidth()
+                    ArrowPreference(
+                        title = stringResource(R.string.subpage_gestures_title),
+                        summary = stringResource(R.string.subpage_gestures_summary),
+                        startAction = { PrefIcon(HyperFlowIcons.TuneRounded) },
+                        endActions = {
+                            EndValueLabel(
+                                stringResource(if (gesturesAnyOn) R.string.badge_on else R.string.badge_off)
                             )
-                        }
-                    }
-                }
-            }
-
-            item {
-                SmallTitle(text = stringResource(R.string.section_gestures))
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    SwitchPreference(
-                        title = stringResource(R.string.edge_left_back_title),
-                        checked = config.edgeLeftBack,
-                        onCheckedChange = { viewModel.setEdgeLeftBack(it) }
+                        },
+                        onClick = { onOpenSubPage(HyperFlowSubPage.GESTURES) }
                     )
-                    SwitchPreference(
-                        title = stringResource(R.string.edge_right_back_title),
-                        checked = config.edgeRightBack,
-                        onCheckedChange = { viewModel.setEdgeRightBack(it) }
-                    )
-                    SwitchPreference(
-                        title = stringResource(R.string.edge_side_hold_recents_title),
-                        summary = stringResource(R.string.edge_side_hold_recents_summary),
-                        checked = config.edgeSideHoldRecents,
-                        onCheckedChange = { viewModel.setEdgeSideHoldRecents(it) }
-                    )
-                    SwitchPreference(
-                        title = stringResource(R.string.edge_bottom_nav_title),
-                        checked = config.edgeBottomNav,
-                        onCheckedChange = { viewModel.setEdgeBottomNav(it) }
-                    )
-                    SwitchPreference(
-                        title = stringResource(R.string.edge_quick_switch_title),
-                        checked = config.edgeQuickSwitch,
-                        onCheckedChange = { viewModel.setEdgeQuickSwitch(it) }
-                    )
-                    SwitchPreference(
-                        title = stringResource(R.string.edge_landscape_guard_title),
-                        checked = config.edgeLandscapeGuard,
-                        onCheckedChange = { viewModel.setEdgeLandscapeGuard(it) }
-                    )
-                    SwitchPreference(
-                        title = stringResource(R.string.edge_haptics_title),
-                        checked = config.edgeHaptics,
-                        onCheckedChange = { viewModel.setEdgeHaptics(it) }
-                    )
-                    SwitchPreference(
-                        title = stringResource(R.string.edge_visual_pill_title),
-                        checked = config.edgeVisualPill,
-                        onCheckedChange = { viewModel.setEdgeVisualPill(it) }
-                    )
-                    SwitchPreference(
-                        title = stringResource(R.string.edge_bottom_pill_title),
-                        summary = stringResource(R.string.edge_bottom_pill_summary),
-                        checked = config.showBottomPill,
-                        onCheckedChange = { viewModel.setShowBottomPill(it) }
-                    )
-                    SwitchPreference(
-                        title = stringResource(R.string.edge_highlight_zones_title),
-                        checked = config.showTouchZonesDebug,
-                        onCheckedChange = { viewModel.setShowTouchZonesDebug(it) }
-                    )
-                }
-            }
-
-            item {
-                SmallTitle(text = stringResource(R.string.section_geometry))
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    SliderPreference(
-                        value = config.edgeWidthDp.toFloat(),
-                        onValueChange = { viewModel.setEdgeWidthDp(it.roundToInt()) },
-                        valueRange = 12f..40f,
-                        title = stringResource(R.string.geometry_edge_width_title),
-                        summary = stringResource(R.string.geometry_dp_value, config.edgeWidthDp)
-                    )
-                    SliderPreference(
-                        value = config.sideBottomOffsetDp.toFloat(),
-                        onValueChange = { viewModel.setSideBottomOffsetDp(it.roundToInt()) },
-                        valueRange = 0f..320f,
-                        title = stringResource(R.string.geometry_side_bottom_offset_title),
-                        summary = stringResource(R.string.geometry_dp_value, config.sideBottomOffsetDp)
-                    )
-                    SliderPreference(
-                        value = config.bottomHeightDp.toFloat(),
-                        onValueChange = { viewModel.setBottomHeightDp(it.roundToInt()) },
-                        valueRange = 12f..36f,
-                        title = stringResource(R.string.geometry_bottom_height_title),
-                        summary = stringResource(R.string.geometry_dp_value, config.bottomHeightDp)
-                    )
-                    SliderPreference(
-                        value = config.swipeThresholdDp.toFloat(),
-                        onValueChange = { viewModel.setSwipeThresholdDp(it.roundToInt()) },
-                        valueRange = 24f..90f,
-                        title = stringResource(R.string.geometry_swipe_threshold_title),
-                        summary = stringResource(R.string.geometry_dp_value, config.swipeThresholdDp)
+                    ArrowPreference(
+                        title = stringResource(R.string.subpage_assistant_title),
+                        summary = stringResource(R.string.subpage_assistant_summary),
+                        startAction = { PrefIcon(HyperFlowIcons.AssistantRounded) },
+                        endActions = {
+                            EndValueLabel(
+                                stringResource(if (assistantAnyOn) R.string.badge_on else R.string.badge_off)
+                            )
+                        },
+                        onClick = { onOpenSubPage(HyperFlowSubPage.ASSISTANT) }
                     )
                 }
             }
@@ -764,17 +683,410 @@ private fun LauncherTab(
 }
 
 @Composable
-private fun SettingsTab(
+private fun NavBarSubScreen(
     config: HyperFlowConfig,
     snapshot: HyperOsStateSnapshot,
     viewModel: HyperFlowViewModel,
-    onOpenAbout: () -> Unit,
+    modifier: Modifier,
+    contentPadding: PaddingValues
+) {
+    val context = LocalContext.current
+    val backendName = snapshot.privilegeBackendName
+    val hasNavPrivilege = snapshot.writeSecureSettingsGranted ||
+        snapshot.shizukuStatus == ShizukuStatus.AUTHORIZED
+
+    LazyColumn(
+        modifier = modifier,
+        contentPadding = PaddingValues(
+            top = contentPadding.calculateTopPadding() + 8.dp,
+            bottom = contentPadding.calculateBottomPadding() + 28.dp,
+            start = 12.dp,
+            end = 12.dp
+        ),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        if (!hasNavPrivilege) {
+            item {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    ArrowPreference(
+                        title = stringResource(R.string.nav_need_priv_title),
+                        summary = stringResource(R.string.nav_need_priv_summary, backendName),
+                        startAction = { PrefIcon(HyperFlowIcons.KeyRounded) },
+                        onClick = { copyAdbCommand(context) }
+                    )
+                }
+            }
+        }
+
+        item {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                val strategyOptions = listOf(
+                    stringResource(R.string.nav_strategy_aosp_inset),
+                    stringResource(R.string.nav_strategy_fsg_zero)
+                )
+                val strategyIdx = if (config.navHideStrategy == NavHideStrategy.AOSP_GESTURAL_INSET) 0 else 1
+                OverlayDropdownPreference(
+                    title = stringResource(R.string.nav_strategy_title),
+                    summary = if (strategyIdx == 0) {
+                        stringResource(R.string.nav_strategy_aosp_summary)
+                    } else {
+                        stringResource(R.string.nav_strategy_fsg_summary)
+                    },
+                    items = strategyOptions,
+                    selectedIndex = strategyIdx,
+                    onSelectedIndexChange = { idx ->
+                        viewModel.setNavHideStrategy(
+                            if (idx == 0) NavHideStrategy.AOSP_GESTURAL_INSET
+                            else NavHideStrategy.HYPEROS_FSG_ZERO_INSET
+                        )
+                    }
+                )
+                SwitchPreference(
+                    title = stringResource(R.string.nav_auto_hide_title),
+                    summary = stringResource(R.string.nav_auto_hide_summary),
+                    checked = config.navGuardAutoRecover,
+                    onCheckedChange = { viewModel.setNavGuardAutoRecover(it) }
+                )
+                if (config.navHideStrategy == NavHideStrategy.AOSP_GESTURAL_INSET) {
+                    Text(
+                        text = stringResource(R.string.nav_strategy_aosp_note),
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                    )
+                } else {
+                    SwitchPreference(
+                        title = stringResource(R.string.nav_hide_pill_title),
+                        summary = stringResource(R.string.nav_hide_pill_summary),
+                        checked = config.hideGestureLine,
+                        onCheckedChange = { viewModel.setHideGestureLine(it) }
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    TextButton(
+                        text = stringResource(R.string.nav_apply_now),
+                        onClick = { viewModel.applyFullScreenNow() },
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.textButtonColorsPrimary()
+                    )
+                    TextButton(
+                        text = stringResource(R.string.nav_restore_buttons),
+                        onClick = { viewModel.restoreThreeButtonNow() },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GesturesSubScreen(
+    config: HyperFlowConfig,
+    viewModel: HyperFlowViewModel,
+    modifier: Modifier,
+    contentPadding: PaddingValues
+) {
+    val context = LocalContext.current
+
+    LazyColumn(
+        modifier = modifier,
+        contentPadding = PaddingValues(
+            top = contentPadding.calculateTopPadding() + 8.dp,
+            bottom = contentPadding.calculateBottomPadding() + 28.dp,
+            start = 12.dp,
+            end = 12.dp
+        ),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            SmallTitle(text = stringResource(R.string.section_gestures))
+            Card(modifier = Modifier.fillMaxWidth()) {
+                SwitchPreference(
+                    title = stringResource(R.string.edge_left_back_title),
+                    checked = config.edgeLeftBack,
+                    onCheckedChange = { viewModel.setEdgeLeftBack(it) }
+                )
+                SwitchPreference(
+                    title = stringResource(R.string.edge_right_back_title),
+                    checked = config.edgeRightBack,
+                    onCheckedChange = { viewModel.setEdgeRightBack(it) }
+                )
+                SwitchPreference(
+                    title = stringResource(R.string.edge_side_hold_recents_title),
+                    summary = stringResource(R.string.edge_side_hold_recents_summary),
+                    checked = config.edgeSideHoldRecents,
+                    onCheckedChange = { viewModel.setEdgeSideHoldRecents(it) }
+                )
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                SwitchPreference(
+                    title = stringResource(R.string.edge_bottom_nav_title),
+                    checked = config.edgeBottomNav,
+                    onCheckedChange = { viewModel.setEdgeBottomNav(it) }
+                )
+                SwitchPreference(
+                    title = stringResource(R.string.edge_quick_switch_title),
+                    checked = config.edgeQuickSwitch,
+                    onCheckedChange = { viewModel.setEdgeQuickSwitch(it) }
+                )
+                SwitchPreference(
+                    title = stringResource(R.string.edge_landscape_guard_title),
+                    checked = config.edgeLandscapeGuard,
+                    onCheckedChange = { viewModel.setEdgeLandscapeGuard(it) }
+                )
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                SwitchPreference(
+                    title = stringResource(R.string.edge_haptics_title),
+                    checked = config.edgeHaptics,
+                    onCheckedChange = { viewModel.setEdgeHaptics(it) }
+                )
+                SwitchPreference(
+                    title = stringResource(R.string.edge_visual_pill_title),
+                    checked = config.edgeVisualPill,
+                    onCheckedChange = { viewModel.setEdgeVisualPill(it) }
+                )
+                SwitchPreference(
+                    title = stringResource(R.string.edge_bottom_pill_title),
+                    summary = stringResource(R.string.edge_bottom_pill_summary),
+                    checked = config.showBottomPill,
+                    onCheckedChange = { viewModel.setShowBottomPill(it) }
+                )
+                SwitchPreference(
+                    title = stringResource(R.string.edge_highlight_zones_title),
+                    checked = config.showTouchZonesDebug,
+                    onCheckedChange = { viewModel.setShowTouchZonesDebug(it) }
+                )
+            }
+        }
+
+        item {
+            SmallTitle(text = stringResource(R.string.section_geometry))
+            Card(modifier = Modifier.fillMaxWidth()) {
+                SmoothSliderPreference(
+                    value = config.edgeWidthDp,
+                    valueRange = 12f..40f,
+                    title = stringResource(R.string.geometry_edge_width_title),
+                    formatValue = { context.getString(R.string.geometry_dp_value, it) },
+                    onValueCommitted = { viewModel.setEdgeWidthDp(it) }
+                )
+                SmoothSliderPreference(
+                    value = config.sideBottomOffsetDp,
+                    valueRange = 0f..320f,
+                    title = stringResource(R.string.geometry_side_bottom_offset_title),
+                    formatValue = { context.getString(R.string.geometry_dp_value, it) },
+                    onValueCommitted = { viewModel.setSideBottomOffsetDp(it) }
+                )
+                SmoothSliderPreference(
+                    value = config.bottomHeightDp,
+                    valueRange = 12f..36f,
+                    title = stringResource(R.string.geometry_bottom_height_title),
+                    formatValue = { context.getString(R.string.geometry_dp_value, it) },
+                    onValueCommitted = { viewModel.setBottomHeightDp(it) }
+                )
+                SmoothSliderPreference(
+                    value = config.swipeThresholdDp,
+                    valueRange = 24f..90f,
+                    title = stringResource(R.string.geometry_swipe_threshold_title),
+                    formatValue = { context.getString(R.string.geometry_dp_value, it) },
+                    onValueCommitted = { viewModel.setSwipeThresholdDp(it) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AssistantSubScreen(
+    config: HyperFlowConfig,
+    snapshot: HyperOsStateSnapshot,
+    viewModel: HyperFlowViewModel,
+    modifier: Modifier,
+    contentPadding: PaddingValues
+) {
+    val context = LocalContext.current
+    val cts = snapshot.circleToSearch
+    val ctsStatusText = when (cts.availability) {
+        CircleToSearchAvailability.READY_HELPER -> stringResource(R.string.cts_status_ready_helper)
+        CircleToSearchAvailability.READY_SYSTEM -> if (cts.hasContextualSearchFeature) {
+            stringResource(R.string.cts_status_ready_system)
+        } else {
+            stringResource(R.string.cts_status_ready_google)
+        }
+        CircleToSearchAvailability.NEEDS_DEFAULT_ASSISTANT ->
+            stringResource(R.string.cts_status_need_assistant)
+        CircleToSearchAvailability.GOOGLE_NOT_INSTALLED ->
+            stringResource(R.string.cts_status_no_google)
+        CircleToSearchAvailability.NOT_SUPPORTED ->
+            stringResource(R.string.cts_status_unsupported)
+    }
+    val ctsStatusColor = when (cts.availability) {
+        CircleToSearchAvailability.READY_SYSTEM,
+        CircleToSearchAvailability.READY_HELPER -> MiuixTheme.colorScheme.primary
+        CircleToSearchAvailability.NEEDS_DEFAULT_ASSISTANT -> MiuixTheme.colorScheme.onSurfaceVariantSummary
+        else -> MiuixTheme.colorScheme.error
+    }
+
+    LazyColumn(
+        modifier = modifier,
+        contentPadding = PaddingValues(
+            top = contentPadding.calculateTopPadding() + 8.dp,
+            bottom = contentPadding.calculateBottomPadding() + 28.dp,
+            start = 12.dp,
+            end = 12.dp
+        ),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            SmallTitle(text = stringResource(R.string.section_assistant))
+            Card(modifier = Modifier.fillMaxWidth()) {
+                SwitchPreference(
+                    title = stringResource(R.string.corner_assistant_title),
+                    summary = stringResource(R.string.corner_assistant_summary),
+                    startAction = { PrefIcon(HyperFlowIcons.AssistantRounded) },
+                    checked = config.edgeCornerAssistant,
+                    onCheckedChange = { viewModel.setEdgeCornerAssistant(it) }
+                )
+                ArrowPreference(
+                    title = stringResource(R.string.cts_assistant_settings_title),
+                    summary = stringResource(R.string.cts_assistant_settings_summary),
+                    onClick = { HyperOsDiagnostics.openDefaultAssistantSettings(context) }
+                )
+            }
+        }
+
+        item {
+            SmallTitle(text = stringResource(R.string.section_cts))
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 6.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(ctsStatusColor.copy(alpha = 0.10f))
+                        .padding(horizontal = 12.dp, vertical = 9.dp)
+                ) {
+                    Text(
+                        text = ctsStatusText,
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = ctsStatusColor,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+
+                SwitchPreference(
+                    title = stringResource(R.string.cts_enable_title),
+                    summary = stringResource(R.string.cts_enable_summary),
+                    startAction = { PrefIcon(HyperFlowIcons.SearchRounded) },
+                    checked = config.circleToSearchEnabled,
+                    onCheckedChange = { viewModel.setCircleToSearchEnabled(it) }
+                )
+
+                if (config.circleToSearchEnabled) {
+                    val bindings = listOf(
+                        CircleToSearchBinding.BOTTOM_HOLD to stringResource(R.string.cts_binding_bottom_hold),
+                        CircleToSearchBinding.CORNER_SWIPE to stringResource(R.string.cts_binding_corner_swipe),
+                        CircleToSearchBinding.SIDE_HOLD to stringResource(R.string.cts_binding_side_hold)
+                    )
+                    val selectedIdx = bindings.indexOfFirst {
+                        it.first == config.circleToSearchBinding
+                    }.coerceAtLeast(0)
+                    OverlayDropdownPreference(
+                        title = stringResource(R.string.cts_binding_title),
+                        items = bindings.map { it.second },
+                        selectedIndex = selectedIdx,
+                        onSelectedIndexChange = { idx ->
+                            bindings.getOrNull(idx)?.let { viewModel.setCircleToSearchBinding(it.first) }
+                        }
+                    )
+                    Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                        TextButton(
+                            text = stringResource(R.string.cts_test_now),
+                            onClick = {
+                                viewModel.testCircleToSearch { method ->
+                                    val msgRes = when (method) {
+                                        CircleToSearchTriggerMethod.HELPER_APP -> R.string.cts_test_via_helper
+                                        CircleToSearchTriggerMethod.CONTEXTUAL_SEARCH_BINDER -> R.string.cts_test_via_system
+                                        CircleToSearchTriggerMethod.VOICE_INTERACTION_SERVICE -> R.string.cts_test_via_vis
+                                        CircleToSearchTriggerMethod.ASSIST_INTENT -> R.string.cts_test_via_assist
+                                        CircleToSearchTriggerMethod.UNAVAILABLE -> R.string.cts_test_unavailable
+                                    }
+                                    Toast.makeText(context, msgRes, Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RedirectSubScreen(
+    config: HyperFlowConfig,
+    viewModel: HyperFlowViewModel,
+    modifier: Modifier,
+    contentPadding: PaddingValues
+) {
+    val context = LocalContext.current
+
+    LazyColumn(
+        modifier = modifier,
+        contentPadding = PaddingValues(
+            top = contentPadding.calculateTopPadding() + 8.dp,
+            bottom = contentPadding.calculateBottomPadding() + 28.dp,
+            start = 12.dp,
+            end = 12.dp
+        ),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                SwitchPreference(
+                    title = stringResource(R.string.redirect_unlock_title),
+                    summary = stringResource(R.string.redirect_unlock_summary),
+                    checked = config.redirectOnUnlock,
+                    onCheckedChange = { viewModel.setRedirectOnUnlock(it) }
+                )
+                SwitchPreference(
+                    title = stringResource(R.string.redirect_recents_title),
+                    summary = stringResource(R.string.redirect_recents_summary),
+                    checked = config.smartRecentsGuard,
+                    onCheckedChange = { viewModel.setSmartRecentsGuard(it) }
+                )
+                SmoothSliderPreference(
+                    value = config.redirectDelayMs,
+                    valueRange = 0f..400f,
+                    title = stringResource(R.string.redirect_delay_title),
+                    formatValue = { context.getString(R.string.redirect_delay_value, it) },
+                    onValueCommitted = { viewModel.setRedirectDelayMs(it) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsOverviewTab(
+    config: HyperFlowConfig,
+    snapshot: HyperOsStateSnapshot,
+    viewModel: HyperFlowViewModel,
+    onOpenSubPage: (HyperFlowSubPage) -> Unit,
     modifier: Modifier,
     contentPadding: PaddingValues
 ) {
     val context = LocalContext.current
     val backendName = snapshot.privilegeBackendName
     var selectedLanguage by remember { mutableStateOf(AppLocaleManager.getCurrentLanguage(context)) }
+
+    val systemReady = snapshot.accessibilityEnabled &&
+        (snapshot.writeSecureSettingsGranted || snapshot.shizukuStatus == ShizukuStatus.AUTHORIZED)
 
     LazyColumn(
         modifier = modifier,
@@ -790,36 +1102,15 @@ private fun SettingsTab(
             SmallTitle(text = stringResource(R.string.section_system_setup))
             Card(modifier = Modifier.fillMaxWidth()) {
                 ArrowPreference(
-                    title = stringResource(R.string.setup_accessibility_title),
-                    summary = if (snapshot.accessibilityEnabled) {
-                        stringResource(R.string.setup_on)
-                    } else {
-                        stringResource(R.string.setup_off)
-                    },
-                    startAction = { PrefIcon(HyperFlowIcons.AccessibilityRounded) },
-                    onClick = { HyperOsDiagnostics.openAccessibilitySettings(context) }
-                )
-                ArrowPreference(
-                    title = stringResource(R.string.setup_restricted_title),
-                    summary = stringResource(R.string.setup_restricted_summary),
+                    title = stringResource(R.string.subpage_system_title),
+                    summary = stringResource(R.string.subpage_system_summary),
                     startAction = { PrefIcon(HyperFlowIcons.ShieldRounded) },
-                    onClick = { HyperOsDiagnostics.openAppDetailsSettings(context) }
-                )
-                ArrowPreference(
-                    title = stringResource(R.string.setup_battery_title),
-                    summary = if (snapshot.batteryOptimizationIgnored) {
-                        stringResource(R.string.setup_battery_ok)
-                    } else {
-                        stringResource(R.string.setup_battery_needed)
+                    endActions = {
+                        EndValueLabel(
+                            stringResource(if (systemReady) R.string.setup_on else R.string.setup_off)
+                        )
                     },
-                    startAction = { PrefIcon(HyperFlowIcons.BatteryRounded) },
-                    onClick = { HyperOsDiagnostics.openBatteryOptimizationSettings(context) }
-                )
-                ArrowPreference(
-                    title = stringResource(R.string.setup_autostart_title),
-                    summary = stringResource(R.string.setup_autostart_summary),
-                    startAction = { PrefIcon(HyperFlowIcons.BoltRounded) },
-                    onClick = { HyperOsDiagnostics.openHyperOsAutostartSettings(context) }
+                    onClick = { onOpenSubPage(HyperFlowSubPage.SYSTEM) }
                 )
                 SwitchPreference(
                     title = stringResource(R.string.nav_keyboard_gap_title, backendName),
@@ -828,78 +1119,6 @@ private fun SettingsTab(
                     checked = config.keyboardGapFixEnabled,
                     onCheckedChange = { viewModel.setKeyboardGapFix(it) }
                 )
-            }
-        }
-
-        item {
-            SmallTitle(text = stringResource(R.string.section_permissions))
-            Card(modifier = Modifier.fillMaxWidth()) {
-                ArrowPreference(
-                    title = stringResource(R.string.adb_grant_title),
-                    summary = stringResource(R.string.adb_grant_summary, backendName),
-                    startAction = { PrefIcon(HyperFlowIcons.TerminalRounded) },
-                    onClick = { copyAdbCommand(context) }
-                )
-                ArrowPreference(
-                    title = backendName,
-                    summary = when (snapshot.shizukuStatus) {
-                        ShizukuStatus.AUTHORIZED -> stringResource(R.string.backend_ready)
-                        ShizukuStatus.PERMISSION_REQUIRED -> stringResource(R.string.backend_need_perm)
-                        ShizukuStatus.NOT_RUNNING -> stringResource(R.string.backend_not_running)
-                    },
-                    startAction = { PrefIcon(HyperFlowIcons.KeyRounded) },
-                    onClick = {
-                        val ok = viewModel.requestShizukuPermission()
-                        if (!ok) {
-                            Toast.makeText(
-                                context,
-                                context.getString(R.string.backend_not_available_toast, backendName),
-                                Toast.LENGTH_SHORT
-                            ).show()
-                        }
-                        viewModel.refreshSystemState()
-                    }
-                )
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    DiagnosticRow(
-                        label = stringResource(R.string.diag_default_home),
-                        value = snapshot.defaultHomePackage ?: stringResource(R.string.launcher_unknown)
-                    )
-                    DiagnosticRow(
-                        label = stringResource(R.string.diag_force_fsg),
-                        value = when (snapshot.forceFsgNavBar) {
-                            1 -> stringResource(R.string.diag_value_enabled)
-                            0 -> stringResource(R.string.diag_value_disabled)
-                            else -> stringResource(R.string.diag_value_unset)
-                        }
-                    )
-                    DiagnosticRow(
-                        label = stringResource(R.string.diag_nav_mode),
-                        value = when (snapshot.navigationMode) {
-                            2 -> stringResource(R.string.diag_nav_mode_gestural)
-                            1 -> stringResource(R.string.diag_nav_mode_two_button)
-                            0 -> stringResource(R.string.diag_nav_mode_buttons)
-                            else -> stringResource(R.string.diag_value_unset)
-                        }
-                    )
-                    DiagnosticRow(
-                        label = stringResource(R.string.diag_write_secure),
-                        value = if (snapshot.writeSecureSettingsGranted) {
-                            stringResource(R.string.diag_granted)
-                        } else {
-                            stringResource(R.string.diag_not_granted)
-                        }
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    TextButton(
-                        text = stringResource(R.string.diag_refresh),
-                        onClick = { viewModel.refreshSystemState() },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
             }
         }
 
@@ -946,7 +1165,11 @@ private fun SettingsTab(
                         }
                     }
                 )
+            }
+        }
 
+        item {
+            Card(modifier = Modifier.fillMaxWidth()) {
                 ArrowPreference(
                     title = stringResource(R.string.about_title),
                     summary = stringResource(
@@ -955,8 +1178,146 @@ private fun SettingsTab(
                         BuildConfig.VERSION_CODE
                     ),
                     startAction = { PrefIcon(HyperFlowIcons.InfoRounded) },
-                    onClick = onOpenAbout
+                    onClick = { onOpenSubPage(HyperFlowSubPage.ABOUT) }
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SystemSubScreen(
+    snapshot: HyperOsStateSnapshot,
+    viewModel: HyperFlowViewModel,
+    modifier: Modifier,
+    contentPadding: PaddingValues
+) {
+    val context = LocalContext.current
+    val backendName = snapshot.privilegeBackendName
+
+    LazyColumn(
+        modifier = modifier,
+        contentPadding = PaddingValues(
+            top = contentPadding.calculateTopPadding() + 8.dp,
+            bottom = contentPadding.calculateBottomPadding() + 28.dp,
+            start = 12.dp,
+            end = 12.dp
+        ),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            SmallTitle(text = stringResource(R.string.section_system_setup))
+            Card(modifier = Modifier.fillMaxWidth()) {
+                ArrowPreference(
+                    title = stringResource(R.string.setup_accessibility_title),
+                    summary = if (snapshot.accessibilityEnabled) {
+                        stringResource(R.string.setup_on)
+                    } else {
+                        stringResource(R.string.setup_off)
+                    },
+                    startAction = { PrefIcon(HyperFlowIcons.AccessibilityRounded) },
+                    onClick = { HyperOsDiagnostics.openAccessibilitySettings(context) }
+                )
+                ArrowPreference(
+                    title = stringResource(R.string.setup_restricted_title),
+                    summary = stringResource(R.string.setup_restricted_summary),
+                    startAction = { PrefIcon(HyperFlowIcons.ShieldRounded) },
+                    onClick = { HyperOsDiagnostics.openAppDetailsSettings(context) }
+                )
+                ArrowPreference(
+                    title = stringResource(R.string.setup_battery_title),
+                    summary = if (snapshot.batteryOptimizationIgnored) {
+                        stringResource(R.string.setup_battery_ok)
+                    } else {
+                        stringResource(R.string.setup_battery_needed)
+                    },
+                    startAction = { PrefIcon(HyperFlowIcons.BatteryRounded) },
+                    onClick = { HyperOsDiagnostics.openBatteryOptimizationSettings(context) }
+                )
+                ArrowPreference(
+                    title = stringResource(R.string.setup_autostart_title),
+                    summary = stringResource(R.string.setup_autostart_summary),
+                    startAction = { PrefIcon(HyperFlowIcons.BoltRounded) },
+                    onClick = { HyperOsDiagnostics.openHyperOsAutostartSettings(context) }
+                )
+            }
+        }
+
+        item {
+            SmallTitle(text = stringResource(R.string.section_permissions))
+            Card(modifier = Modifier.fillMaxWidth()) {
+                ArrowPreference(
+                    title = stringResource(R.string.adb_grant_title),
+                    summary = stringResource(R.string.adb_grant_summary, backendName),
+                    startAction = { PrefIcon(HyperFlowIcons.TerminalRounded) },
+                    onClick = { copyAdbCommand(context) }
+                )
+                ArrowPreference(
+                    title = backendName,
+                    summary = when (snapshot.shizukuStatus) {
+                        ShizukuStatus.AUTHORIZED -> stringResource(R.string.backend_ready)
+                        ShizukuStatus.PERMISSION_REQUIRED -> stringResource(R.string.backend_need_perm)
+                        ShizukuStatus.NOT_RUNNING -> stringResource(R.string.backend_not_running)
+                    },
+                    startAction = { PrefIcon(HyperFlowIcons.KeyRounded) },
+                    onClick = {
+                        val ok = viewModel.requestShizukuPermission()
+                        if (!ok) {
+                            Toast.makeText(
+                                context,
+                                context.getString(R.string.backend_not_available_toast, backendName),
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                        viewModel.refreshSystemState()
+                    }
+                )
+            }
+        }
+
+        item {
+            SmallTitle(text = stringResource(R.string.section_diagnostics))
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    DiagnosticRow(
+                        label = stringResource(R.string.diag_default_home),
+                        value = snapshot.defaultHomePackage ?: stringResource(R.string.launcher_unknown)
+                    )
+                    DiagnosticRow(
+                        label = stringResource(R.string.diag_force_fsg),
+                        value = when (snapshot.forceFsgNavBar) {
+                            1 -> stringResource(R.string.diag_value_enabled)
+                            0 -> stringResource(R.string.diag_value_disabled)
+                            else -> stringResource(R.string.diag_value_unset)
+                        }
+                    )
+                    DiagnosticRow(
+                        label = stringResource(R.string.diag_nav_mode),
+                        value = when (snapshot.navigationMode) {
+                            2 -> stringResource(R.string.diag_nav_mode_gestural)
+                            1 -> stringResource(R.string.diag_nav_mode_two_button)
+                            0 -> stringResource(R.string.diag_nav_mode_buttons)
+                            else -> stringResource(R.string.diag_value_unset)
+                        }
+                    )
+                    DiagnosticRow(
+                        label = stringResource(R.string.diag_write_secure),
+                        value = if (snapshot.writeSecureSettingsGranted) {
+                            stringResource(R.string.diag_granted)
+                        } else {
+                            stringResource(R.string.diag_not_granted)
+                        }
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    TextButton(
+                        text = stringResource(R.string.diag_refresh),
+                        onClick = { viewModel.refreshSystemState() },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             }
         }
     }

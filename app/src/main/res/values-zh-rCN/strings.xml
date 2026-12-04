@@ -193,4 +193,23 @@
     <string name="about_backend_title">提权后端</string>
     <string name="about_license_title">开源协议</string>
     <string name="about_license_value">Apache-2.0</string>
+
+    <!-- Subpages & Pixel Corner Assistant -->
+    <string name="section_features">功能</string>
+    <string name="subpage_nav_bar_summary">底栏策略、自动恢复与系统手势条</string>
+    <string name="subpage_gestures_title">手势与触控区域</string>
+    <string name="subpage_gestures_summary">侧边返回、底栏手势、振动反馈与区域尺寸</string>
+    <string name="subpage_assistant_title">语音助手与即圈即搜</string>
+    <string name="subpage_assistant_summary">Pixel 风格底角滑动与即圈即搜</string>
+    <string name="subpage_redirect_summary">解锁跳转、多任务保护与延迟</string>
+    <string name="subpage_system_title">系统与权限</string>
+    <string name="subpage_system_summary">无障碍、电池优化、ADB、后端与诊断</string>
+    <string name="section_diagnostics">状态诊断</string>
+    <string name="section_assistant">数字助手</string>
+    <string name="corner_assistant_title">底角滑动唤起助手</string>
+    <string name="corner_assistant_summary">从屏幕左下角或右下角斜向内滑，打开默认数字助手（如 Gemini）</string>
+    <string name="badge_inset_24">24dp</string>
+    <string name="badge_inset_0">0dp</string>
+    <string name="badge_on">开启</string>
+    <string name="badge_off">关闭</string>
 </resources>

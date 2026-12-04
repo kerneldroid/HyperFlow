@@ -74,8 +74,16 @@ class HyperFlowViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun refreshSystemState() {
         viewModelScope.launch(Dispatchers.IO) {
-            _snapshot.value = HyperOsDiagnostics.readSnapshot(app)
-            _launchers.value = HyperOsDiagnostics.getInstalledThirdPartyLaunchers(app)
+            val snap = HyperOsDiagnostics.readSnapshot(app)
+            val installedLaunchers = HyperOsDiagnostics.getInstalledThirdPartyLaunchers(app)
+            _snapshot.value = snap
+            _launchers.value = installedLaunchers
+            if (installedLaunchers.isNotEmpty()) {
+                val currentCfg = prefs.configFlow.first()
+                if (currentCfg.targetLauncherPackage.isBlank()) {
+                    prefs.setTargetLauncher(installedLaunchers.first().packageName)
+                }
+            }
         }
     }
 
@@ -132,9 +140,21 @@ class HyperFlowViewModel(application: Application) : AndroidViewModel(applicatio
     fun setEdgeSideHoldRecents(v: Boolean) = viewModelScope.launch { prefs.setEdgeSideHoldRecents(v) }
     fun setEdgeBottomNav(v: Boolean) = viewModelScope.launch { prefs.setEdgeBottomNav(v) }
     fun setEdgeQuickSwitch(v: Boolean) = viewModelScope.launch { prefs.setEdgeQuickSwitch(v) }
+    fun setEdgeCornerAssistant(v: Boolean) = viewModelScope.launch {
+        prefs.setEdgeCornerAssistant(v)
+        if (v) {
+            val cfg = prefs.configFlow.first()
+            if (cfg.circleToSearchBinding == CircleToSearchBinding.CORNER_SWIPE) {
+                prefs.setCircleToSearchBinding(CircleToSearchBinding.BOTTOM_HOLD)
+            }
+        }
+    }
     fun setCircleToSearchEnabled(v: Boolean) = viewModelScope.launch { prefs.setCircleToSearchEnabled(v) }
     fun setCircleToSearchBinding(binding: CircleToSearchBinding) = viewModelScope.launch {
         prefs.setCircleToSearchBinding(binding)
+        if (binding == CircleToSearchBinding.CORNER_SWIPE) {
+            prefs.setEdgeCornerAssistant(false)
+        }
     }
     fun setEdgeLandscapeGuard(v: Boolean) = viewModelScope.launch { prefs.setEdgeLandscapeGuard(v) }
     fun setEdgeHaptics(v: Boolean) = viewModelScope.launch { prefs.setEdgeHaptics(v) }
