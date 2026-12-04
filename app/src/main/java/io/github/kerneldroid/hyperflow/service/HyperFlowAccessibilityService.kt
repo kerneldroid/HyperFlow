@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -21,10 +22,14 @@ import io.github.kerneldroid.hyperflow.HyperFlowApp
 import io.github.kerneldroid.hyperflow.MainActivity
 import io.github.kerneldroid.hyperflow.R
 import io.github.kerneldroid.hyperflow.data.BypassMode
+import io.github.kerneldroid.hyperflow.data.CircleToSearchBinding
 import io.github.kerneldroid.hyperflow.data.HyperFlowConfig
 import io.github.kerneldroid.hyperflow.data.NavHideStrategy
+import io.github.kerneldroid.hyperflow.shizuku.ShizukuNavController
+import io.github.kerneldroid.hyperflow.shizuku.ShizukuStatus
 import io.github.kerneldroid.hyperflow.system.HyperOsDiagnostics
 import io.github.kerneldroid.hyperflow.system.NavBarGuard
+import io.github.kerneldroid.hyperflow.system.RecentAppTracker
 import io.github.kerneldroid.hyperflow.system.StockHomeFilter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -44,6 +49,8 @@ class HyperFlowAccessibilityService : AccessibilityService() {
         val edgeVisualPill: Boolean,
         val showBottomPill: Boolean,
         val showTouchZonesDebug: Boolean,
+        val circleToSearchEnabled: Boolean,
+        val circleToSearchBinding: CircleToSearchBinding,
         val edgeWidthDp: Int,
         val sideBottomOffsetDp: Int,
         val bottomHeightDp: Int
@@ -53,6 +60,7 @@ class HyperFlowAccessibilityService : AccessibilityService() {
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private lateinit var overlayManager: EdgeGestureOverlayManager
+    private lateinit var recentAppTracker: RecentAppTracker
 
     @Volatile
     private var config: HyperFlowConfig = HyperFlowConfig()
@@ -140,7 +148,12 @@ class HyperFlowAccessibilityService : AccessibilityService() {
         lastOrientation = resources.configuration.orientation
         lastScreenWidthDp = resources.configuration.screenWidthDp
         lastScreenHeightDp = resources.configuration.screenHeightDp
-        overlayManager = EdgeGestureOverlayManager(this, serviceScope)
+        recentAppTracker = RecentAppTracker(selfPackage = packageName)
+        overlayManager = EdgeGestureOverlayManager(
+            service = this,
+            serviceScope = serviceScope,
+            onDirectionalAppSwitch = ::handleDirectionalAppSwitch
+        )
 
         runCatching {
             val filter = IntentFilter().apply {
@@ -163,6 +176,40 @@ class HyperFlowAccessibilityService : AccessibilityService() {
                 applyModeState(updated)
             }
         }
+    }
+
+    private fun handleDirectionalAppSwitch(direction: RecentAppTracker.SwitchDirection): Boolean {
+        if (!::recentAppTracker.isInitialized) return false
+        val targetPkg = recentAppTracker.resolveSwitchTarget(
+            direction = direction,
+            nowMs = SystemClock.elapsedRealtime()
+        ) ?: return false
+
+        val launchIntent = packageManager.getLaunchIntentForPackage(targetPkg)?.apply {
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+                    Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY
+            )
+        }
+        if (launchIntent != null) {
+            val started = runCatching {
+                startActivity(launchIntent)
+                true
+            }.getOrDefault(false)
+            if (started) return true
+        }
+
+        if (ShizukuNavController.getStatus() == ShizukuStatus.AUTHORIZED) {
+            serviceScope.launch(Dispatchers.IO) {
+                ShizukuNavController.runShellExitCode(
+                    applicationContext,
+                    "monkey -p $targetPkg -c android.intent.category.LAUNCHER 1"
+                )
+            }
+            return true
+        }
+        return false
     }
 
     private fun updateForegroundKeepAlive(shouldRun: Boolean) {
@@ -215,6 +262,8 @@ class HyperFlowAccessibilityService : AccessibilityService() {
             edgeVisualPill = cfg.edgeVisualPill,
             showBottomPill = cfg.showBottomPill,
             showTouchZonesDebug = cfg.showTouchZonesDebug,
+            circleToSearchEnabled = cfg.circleToSearchEnabled,
+            circleToSearchBinding = cfg.circleToSearchBinding,
             edgeWidthDp = cfg.edgeWidthDp,
             sideBottomOffsetDp = cfg.sideBottomOffsetDp,
             bottomHeightDp = cfg.bottomHeightDp
@@ -234,10 +283,14 @@ class HyperFlowAccessibilityService : AccessibilityService() {
             cfg.bypassMode == BypassMode.EDGE_GESTURES &&
             isDeviceAwakeAndUnlocked()
         val redirectActive = cfg.enabled && cfg.bypassMode == BypassMode.NATIVE_BRIDGE
+        val trackRecentApps = cfg.enabled &&
+            cfg.bypassMode == BypassMode.EDGE_GESTURES &&
+            cfg.edgeBottomNav &&
+            cfg.edgeQuickSwitch
 
         runCatching {
             serviceInfo?.let { info ->
-                val desiredEvents = if (redirectActive) {
+                val desiredEvents = if (redirectActive || trackRecentApps) {
                     AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
                 } else {
                     0
@@ -273,12 +326,26 @@ class HyperFlowAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null || event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val current = config
-        if (!current.enabled || current.bypassMode != BypassMode.NATIVE_BRIDGE) return
+        if (!current.enabled) return
+
+        val pkg = event.packageName?.toString() ?: return
+
+        if (current.bypassMode == BypassMode.EDGE_GESTURES) {
+            if (current.edgeQuickSwitch && ::recentAppTracker.isInitialized) {
+                recentAppTracker.recordForegroundPackage(
+                    packageName = pkg,
+                    targetLauncherPackage = current.targetLauncherPackage,
+                    nowMs = SystemClock.elapsedRealtime()
+                )
+            }
+            return
+        }
+
+        if (current.bypassMode != BypassMode.NATIVE_BRIDGE) return
 
         val targetPkg = current.targetLauncherPackage
         if (targetPkg.isBlank()) return
 
-        val pkg = event.packageName?.toString() ?: return
         val cls = event.className?.toString().orEmpty()
 
         if (!StockHomeFilter.isStockHyperOsLauncher(pkg)) {
@@ -361,6 +428,9 @@ class HyperFlowAccessibilityService : AccessibilityService() {
         if (::overlayManager.isInitialized) {
             overlayManager.detachAll()
             lastOverlaySignature = null
+        }
+        if (::recentAppTracker.isInitialized) {
+            recentAppTracker.clear()
         }
         NavBarGuard.stopWatchdogGuard(applicationContext)
         serviceScope.cancel()

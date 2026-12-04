@@ -19,6 +19,7 @@ import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.view.animation.OvershootInterpolator
 import android.view.animation.PathInterpolator
@@ -27,14 +28,24 @@ import io.github.kerneldroid.hyperflow.R
 import io.github.kerneldroid.hyperflow.data.CircleToSearchBinding
 import io.github.kerneldroid.hyperflow.data.HyperFlowConfig
 import io.github.kerneldroid.hyperflow.data.NavHideStrategy
+import io.github.kerneldroid.hyperflow.system.BottomGestureIntent
 import io.github.kerneldroid.hyperflow.system.CircleToSearchLauncher
+import io.github.kerneldroid.hyperflow.system.GestureTouchClassifier
+import io.github.kerneldroid.hyperflow.system.RecentAppTracker
+import io.github.kerneldroid.hyperflow.system.SideGestureIntent
 import kotlinx.coroutines.CoroutineScope
 import kotlin.math.abs
+import kotlin.math.max
 import kotlin.math.min
 
+/**
+ * Manages full-screen accessibility gesture overlays, corner dead-zone exclusions, directional
+ * bottom-pill app switching, and HyperOS 3.0-aligned visual indicators.
+ */
 class EdgeGestureOverlayManager(
     private val service: AccessibilityService,
-    private val serviceScope: CoroutineScope
+    private val serviceScope: CoroutineScope,
+    private val onDirectionalAppSwitch: (RecentAppTracker.SwitchDirection) -> Boolean = { false }
 ) {
     private val windowManager = service.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -64,6 +75,7 @@ class EdgeGestureOverlayManager(
         val density = service.resources.displayMetrics.density
         val edgeWidthPx = (config.edgeWidthDp * density).toInt().coerceAtLeast(24)
         val bottomHeightPx = (config.bottomHeightDp * density).toInt().coerceAtLeast(24)
+        val screenWidth = getWindowBoundsWidth()
         val screenHeight = getWindowBoundsHeight()
 
         val systemBarHidden = config.navHideStrategy == NavHideStrategy.HYPEROS_FSG_ZERO_INSET
@@ -100,9 +112,12 @@ class EdgeGestureOverlayManager(
             }
         }
 
-        val sideBottomOffsetPx = (config.sideBottomOffsetDp * density).toInt()
-        val topClearancePx = (36 * density).toInt()
-        val sideStripHeight = ((screenHeight * 0.74f).toInt()).coerceAtMost(
+        // Enforce top and bottom corner clearances so rounded corners and toolbar controls
+        // never trigger false edge-back gestures.
+        val minCornerFloorPx = (44f * density).toInt()
+        val sideBottomOffsetPx = max((config.sideBottomOffsetDp * density).toInt(), minCornerFloorPx)
+        val topClearancePx = GestureTouchClassifier.computeSideTopClearancePx(screenHeight, density)
+        val sideStripHeight = ((screenHeight * 0.72f).toInt()).coerceAtMost(
             (screenHeight - sideBottomOffsetPx - topClearancePx).coerceAtLeast((120 * density).toInt())
         )
 
@@ -135,12 +150,22 @@ class EdgeGestureOverlayManager(
         }
 
         if (config.edgeBottomNav) {
+            val allowCornerCts = config.circleToSearchEnabled &&
+                config.circleToSearchBinding == CircleToSearchBinding.CORNER_SWIPE
+            val cornerExclusionPx = GestureTouchClassifier.computeBottomCornerExclusionPx(screenWidth, density)
+            // Narrow the bottom touch window when corner swipe is disabled so bottom-left and
+            // bottom-right corner taps pass natively to underlying apps and keyboards.
+            val bottomWindowWidth = if (allowCornerCts) {
+                WindowManager.LayoutParams.MATCH_PARENT
+            } else {
+                (screenWidth - cornerExclusionPx * 2).coerceAtLeast((140 * density).toInt())
+            }
             val view = BottomSwipeView(
                 context = service,
                 debugHighlight = config.showTouchZonesDebug
             )
             val lp = createTouchStripParams(
-                width = WindowManager.LayoutParams.MATCH_PARENT,
+                width = bottomWindowWidth,
                 height = bottomHeightPx,
                 gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL,
                 yOffset = 0
@@ -225,7 +250,7 @@ class EdgeGestureOverlayManager(
         view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
     }
 
-    private fun triggerQuickSwitch() {
+    private fun triggerQuickSwitchFallback() {
         service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS)
         mainHandler.postDelayed({
             service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS)
@@ -242,16 +267,25 @@ class EdgeGestureOverlayManager(
         private val isLeft: Boolean,
         debugHighlight: Boolean
     ) : View(context) {
+        private val touchSlopPx = max(
+            ViewConfiguration.get(context).scaledTouchSlop.toFloat(),
+            8f * resources.displayMetrics.density
+        )
         private var startX = 0f
         private var startY = 0f
+        private var startLocalY = 0f
+        private var downTimeMs = 0L
         private var lastRawY = 0f
         private var lastProgress = 0f
+        private var intent: SideGestureIntent = SideGestureIntent.PENDING
         private var armed = false
         private var sideHoldAction: SideHoldAction = SideHoldAction.NONE
         private var velocityTracker: VelocityTracker? = null
 
         private val sideHoldRunnable = Runnable {
-            if (!armed || sideHoldAction != SideHoldAction.NONE) return@Runnable
+            if (intent != SideGestureIntent.ACTIVE || !armed || sideHoldAction != SideHoldAction.NONE) {
+                return@Runnable
+            }
             val cfg = currentConfig
             val targetAction = when {
                 cfg.circleToSearchEnabled && cfg.circleToSearchBinding == CircleToSearchBinding.SIDE_HOLD ->
@@ -265,7 +299,7 @@ class EdgeGestureOverlayManager(
                 visualOverlay?.updateSideGesture(
                     left = isLeft,
                     rawY = lastRawY,
-                    gestureProgress = lastProgress.coerceAtLeast(1.08f),
+                    gestureProgress = lastProgress.coerceAtLeast(1.06f),
                     isArmed = true,
                     holdAction = targetAction
                 )
@@ -288,37 +322,75 @@ class EdgeGestureOverlayManager(
             velocityTracker = null
         }
 
+        private fun rejectGesture() {
+            mainHandler.removeCallbacks(sideHoldRunnable)
+            intent = SideGestureIntent.REJECTED
+            armed = false
+            sideHoldAction = SideHoldAction.NONE
+            visualOverlay?.animateSideOut()
+        }
+
         @SuppressLint("ClickableViewAccessibility")
         override fun onTouchEvent(event: MotionEvent): Boolean {
             val density = resources.displayMetrics.density
             val thresholdPx = currentConfig.swipeThresholdDp * density
-            val flickVelocityPx = 620f * density
+            val flickVelocityPx = 720f * density
+            val pullBackVelocityPx = 260f * density
 
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     mainHandler.removeCallbacks(sideHoldRunnable)
                     startX = event.rawX
                     startY = event.rawY
+                    startLocalY = event.y
+                    downTimeMs = event.eventTime
                     lastRawY = startY
                     lastProgress = 0f
+                    intent = SideGestureIntent.PENDING
                     armed = false
                     sideHoldAction = SideHoldAction.NONE
                     recycleTracker()
                     velocityTracker = VelocityTracker.obtain().apply { addMovement(event) }
                     return true
                 }
+                MotionEvent.ACTION_POINTER_DOWN -> {
+                    rejectGesture()
+                    return true
+                }
                 MotionEvent.ACTION_MOVE -> {
+                    if (event.pointerCount > 1) {
+                        rejectGesture()
+                        return true
+                    }
+                    if (intent == SideGestureIntent.REJECTED) return true
+
                     velocityTracker?.addMovement(event)
                     lastRawY = event.rawY
                     val dx = if (isLeft) event.rawX - startX else startX - event.rawX
                     val dy = abs(event.rawY - startY)
 
-                    if (dx > 5f * density && dx > dy * 0.55f) {
-                        val rawProgress = (dx / thresholdPx).coerceIn(0f, 1.6f)
+                    if (intent == SideGestureIntent.PENDING) {
+                        val inTipZone = GestureTouchClassifier.isInSideEdgeTipZone(
+                            localY = startLocalY,
+                            stripHeightPx = height,
+                            tipZonePx = 14f * density
+                        )
+                        intent = GestureTouchClassifier.classifySideIntent(
+                            dxInward = dx,
+                            dyAbs = dy,
+                            touchSlopPx = touchSlopPx,
+                            inTipZone = inTipZone
+                        )
+                        if (intent != SideGestureIntent.ACTIVE) return true
+                    }
+
+                    if (dx > touchSlopPx * 0.6f && dx > dy * 0.72f) {
+                        val effectiveDx = (dx - touchSlopPx * 0.5f).coerceAtLeast(0f)
+                        val rawProgress = (effectiveDx / thresholdPx).coerceIn(0f, 1.55f)
                         val easedProgress = if (rawProgress <= 1f) {
                             rawProgress
                         } else {
-                            1f + (rawProgress - 1f) * 0.35f
+                            1f + (rawProgress - 1f) * 0.30f
                         }
                         lastProgress = easedProgress
                         val nowArmed = dx >= thresholdPx
@@ -340,14 +412,14 @@ class EdgeGestureOverlayManager(
                                     currentConfig.circleToSearchBinding == CircleToSearchBinding.SIDE_HOLD)
                             if (hasSideHold) {
                                 mainHandler.removeCallbacks(sideHoldRunnable)
-                                mainHandler.postDelayed(sideHoldRunnable, 240L)
+                                mainHandler.postDelayed(sideHoldRunnable, 250L)
                             }
-                        } else if (armed && dx < thresholdPx * 0.62f) {
+                        } else if (armed && dx < thresholdPx * 0.58f) {
                             armed = false
                             sideHoldAction = SideHoldAction.NONE
                             mainHandler.removeCallbacks(sideHoldRunnable)
                         }
-                    } else {
+                    } else if (dx < touchSlopPx * 0.4f) {
                         armed = false
                         sideHoldAction = SideHoldAction.NONE
                         mainHandler.removeCallbacks(sideHoldRunnable)
@@ -365,22 +437,34 @@ class EdgeGestureOverlayManager(
 
                     val dx = if (isLeft) event.rawX - startX else startX - event.rawX
                     val dy = abs(event.rawY - startY)
+                    val durationMs = (event.eventTime - downTimeMs).coerceAtLeast(1L)
                     visualOverlay?.animateSideOut()
 
-                    when (sideHoldAction) {
-                        SideHoldAction.CIRCLE_TO_SEARCH -> triggerCircleToSearch()
-                        SideHoldAction.RECENTS -> service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS)
-                        SideHoldAction.NONE -> {
-                            val angleValid = dx > dy * 0.55f
-                            val distanceTriggered = armed && dx >= thresholdPx * 0.72f
-                            val flickTriggered = inwardVelocity >= flickVelocityPx && dx >= thresholdPx * 0.52f
-
-                            if (angleValid && (distanceTriggered || flickTriggered)) {
-                                if (!armed) performHaptic(this)
-                                service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+                    if (intent == SideGestureIntent.ACTIVE) {
+                        when (sideHoldAction) {
+                            SideHoldAction.CIRCLE_TO_SEARCH -> triggerCircleToSearch()
+                            SideHoldAction.RECENTS ->
+                                service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS)
+                            SideHoldAction.NONE -> {
+                                val shouldBack = GestureTouchClassifier.shouldCommitSideBack(
+                                    armed = armed,
+                                    dxInward = dx,
+                                    dyAbs = dy,
+                                    thresholdPx = thresholdPx,
+                                    inwardVelocityPxPerSec = inwardVelocity,
+                                    flickVelocityPxPerSec = flickVelocityPx,
+                                    pullBackCancelVelocityPxPerSec = pullBackVelocityPx,
+                                    durationMs = durationMs
+                                )
+                                if (shouldBack) {
+                                    if (!armed) performHaptic(this)
+                                    service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+                                }
                             }
                         }
                     }
+
+                    intent = SideGestureIntent.PENDING
                     armed = false
                     sideHoldAction = SideHoldAction.NONE
                     return true
@@ -388,6 +472,7 @@ class EdgeGestureOverlayManager(
                 MotionEvent.ACTION_CANCEL -> {
                     mainHandler.removeCallbacks(sideHoldRunnable)
                     recycleTracker()
+                    intent = SideGestureIntent.PENDING
                     armed = false
                     sideHoldAction = SideHoldAction.NONE
                     visualOverlay?.animateSideOut()
@@ -403,10 +488,16 @@ class EdgeGestureOverlayManager(
         context: Context,
         debugHighlight: Boolean
     ) : View(context) {
+        private val touchSlopPx = max(
+            ViewConfiguration.get(context).scaledTouchSlop.toFloat(),
+            8f * resources.displayMetrics.density
+        )
         private var startX = 0f
         private var startY = 0f
         private var holdAnchorX = 0f
         private var holdAnchorY = 0f
+        private var intent: BottomGestureIntent = BottomGestureIntent.PENDING
+        private var horizontalArmed = false
         private var recentsHoldScheduled = false
         private var recentsTriggered = false
         private var ctsTriggered = false
@@ -420,7 +511,8 @@ class EdgeGestureOverlayManager(
 
         private val ctsHoldRunnable = Runnable {
             val cfg = currentConfig
-            if (!recentsTriggered &&
+            if (intent == BottomGestureIntent.PENDING &&
+                !recentsTriggered &&
                 cfg.circleToSearchEnabled &&
                 cfg.circleToSearchBinding == CircleToSearchBinding.BOTTOM_HOLD
             ) {
@@ -433,7 +525,7 @@ class EdgeGestureOverlayManager(
 
         private val recentsHoldRunnable = Runnable {
             recentsHoldScheduled = false
-            if (!ctsTriggered && !recentsTriggered) {
+            if (intent == BottomGestureIntent.VERTICAL_NAV && !ctsTriggered && !recentsTriggered) {
                 recentsTriggered = true
                 visualOverlay?.setBottomRecentsArmed(true)
                 performLongHaptic(this)
@@ -453,15 +545,27 @@ class EdgeGestureOverlayManager(
             velocityTracker = null
         }
 
+        private fun rejectGesture() {
+            mainHandler.removeCallbacks(ctsHoldRunnable)
+            mainHandler.removeCallbacks(recentsHoldRunnable)
+            recentsHoldScheduled = false
+            horizontalArmed = false
+            intent = BottomGestureIntent.REJECTED
+            visualOverlay?.endBottomDrag()
+        }
+
         @SuppressLint("ClickableViewAccessibility")
         override fun onTouchEvent(event: MotionEvent): Boolean {
             val density = resources.displayMetrics.density
             val thresholdPx = currentConfig.swipeThresholdDp * density
-            val highPullRecentsPx = thresholdPx * 1.95f
+            val highPullRecentsPx = thresholdPx * 1.9f
             val holdJitterTolerancePx = 14f * density
             val fastHomeVelocityPx = 780f * density
-            val fastSwitchVelocityPx = 620f * density
+            val fastSwitchVelocityPx = 680f * density
             val screenWidth = getWindowBoundsWidth()
+            val cornerExclusionPx = GestureTouchClassifier.computeBottomCornerExclusionPx(screenWidth, density)
+            val allowCornerCts = currentConfig.circleToSearchEnabled &&
+                currentConfig.circleToSearchBinding == CircleToSearchBinding.CORNER_SWIPE
 
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
@@ -471,69 +575,126 @@ class EdgeGestureOverlayManager(
                     startY = event.rawY
                     holdAnchorX = startX
                     holdAnchorY = startY
+                    intent = BottomGestureIntent.PENDING
+                    horizontalArmed = false
                     recentsHoldScheduled = false
                     recentsTriggered = false
                     ctsTriggered = false
                     recycleTracker()
                     velocityTracker = VelocityTracker.obtain().apply { addMovement(event) }
 
-                    visualOverlay?.beginBottomDrag()
-
-                    val inCenterBand = startX in (screenWidth * 0.22f)..(screenWidth * 0.78f)
+                    val inCenterBand = startX in (screenWidth * 0.24f)..(screenWidth * 0.76f)
                     if (inCenterBand &&
                         currentConfig.circleToSearchEnabled &&
                         currentConfig.circleToSearchBinding == CircleToSearchBinding.BOTTOM_HOLD
                     ) {
-                        mainHandler.postDelayed(ctsHoldRunnable, 400L)
+                        mainHandler.postDelayed(ctsHoldRunnable, 420L)
                     }
                     return true
                 }
+                MotionEvent.ACTION_POINTER_DOWN -> {
+                    rejectGesture()
+                    return true
+                }
                 MotionEvent.ACTION_MOVE -> {
+                    if (event.pointerCount > 1) {
+                        rejectGesture()
+                        return true
+                    }
+                    if (intent == BottomGestureIntent.REJECTED || ctsTriggered) return true
+
                     velocityTracker?.addMovement(event)
                     val dyUp = startY - event.rawY
                     val dx = event.rawX - startX
                     val dxAbs = abs(dx)
 
-                    // Rubber-band lift up to ~30dp rendered on the full-screen overlay without clipping.
-                    val normUp = (dyUp / (thresholdPx * 2.2f)).coerceIn(0f, 1.5f)
-                    val rubberUp = if (normUp <= 1f) {
-                        normUp
-                    } else {
-                        1f + (normUp - 1f) * 0.35f
-                    }
-                    val liftPx = rubberUp * 26f * density
-                    val shiftPx = (dx * 0.16f).coerceIn(-26f * density, 26f * density)
-                    val inRecentsZone = dyUp >= thresholdPx && dyUp > dxAbs * 0.6f
-                    visualOverlay?.updateBottomDrag(
-                        liftPx = liftPx,
-                        shiftX = shiftPx,
-                        upwardProgress = (dyUp / thresholdPx).coerceIn(0f, 1.4f),
-                        recentsZone = inRecentsZone || recentsTriggered
-                    )
-
-                    if (dyUp > 10f * density || dxAbs > 12f * density) {
+                    if (dyUp > touchSlopPx || dxAbs > touchSlopPx) {
                         mainHandler.removeCallbacks(ctsHoldRunnable)
                     }
 
-                    // Schedule Recents immediately on entering the zone; reschedule only on large finger motion.
-                    if (inRecentsZone && !recentsTriggered && !ctsTriggered) {
-                        val movedFromAnchor = abs(event.rawX - holdAnchorX) + abs(event.rawY - holdAnchorY)
-                        if (!recentsHoldScheduled) {
-                            holdAnchorX = event.rawX
-                            holdAnchorY = event.rawY
-                            recentsHoldScheduled = true
-                            val holdMs = if (dyUp >= highPullRecentsPx) 75L else 125L
-                            mainHandler.postDelayed(recentsHoldRunnable, holdMs)
-                        } else if (movedFromAnchor > holdJitterTolerancePx) {
-                            holdAnchorX = event.rawX
-                            holdAnchorY = event.rawY
-                            mainHandler.removeCallbacks(recentsHoldRunnable)
-                            val holdMs = if (dyUp >= highPullRecentsPx) 75L else 125L
-                            mainHandler.postDelayed(recentsHoldRunnable, holdMs)
+                    if (intent == BottomGestureIntent.PENDING) {
+                        val classified = GestureTouchClassifier.classifyBottomIntent(
+                            startX = startX,
+                            dx = dx,
+                            dyUp = dyUp,
+                            touchSlopPx = touchSlopPx,
+                            screenWidthPx = screenWidth,
+                            cornerExclusionPx = cornerExclusionPx,
+                            allowCornerCts = allowCornerCts,
+                            allowHorizontalSwitch = currentConfig.edgeQuickSwitch
+                        )
+                        intent = classified
+                        if (classified == BottomGestureIntent.VERTICAL_NAV ||
+                            classified == BottomGestureIntent.HORIZONTAL_SWITCH
+                        ) {
+                            visualOverlay?.beginBottomDrag()
+                        } else {
+                            return true
                         }
-                    } else if (dyUp < thresholdPx * 0.65f && recentsHoldScheduled) {
-                        mainHandler.removeCallbacks(recentsHoldRunnable)
-                        recentsHoldScheduled = false
+                    }
+
+                    when (intent) {
+                        BottomGestureIntent.HORIZONTAL_SWITCH -> {
+                            val maxShiftPx = GestureTouchClassifier.MAX_BOTTOM_SHIFT_DP * density
+                            val shiftPx = GestureTouchClassifier.computeAsymptoticHorizontalShiftPx(dx, maxShiftPx)
+                            val gentleLiftPx = GestureTouchClassifier.computeAsymptoticLiftPx(
+                                dyUp = dyUp.coerceAtLeast(0f),
+                                thresholdPx = thresholdPx,
+                                maxLiftPx = 2.5f * density
+                            )
+                            val horizProgress = (dxAbs / (thresholdPx * 0.85f)).coerceIn(0f, 1.3f)
+                            val nowArmed = dxAbs >= thresholdPx * 0.82f
+                            if (nowArmed && !horizontalArmed) {
+                                horizontalArmed = true
+                                performHaptic(this)
+                                visualOverlay?.pulseBottomAccent()
+                            } else if (horizontalArmed && dxAbs < thresholdPx * 0.45f) {
+                                horizontalArmed = false
+                            }
+                            visualOverlay?.updateBottomDrag(
+                                liftPx = gentleLiftPx,
+                                shiftX = shiftPx,
+                                upwardProgress = 0f,
+                                horizontalProgress = horizProgress,
+                                recentsZone = false,
+                                switchArmed = horizontalArmed
+                            )
+                        }
+                        BottomGestureIntent.VERTICAL_NAV -> {
+                            val maxLiftPx = GestureTouchClassifier.MAX_BOTTOM_LIFT_DP * density
+                            val liftPx = GestureTouchClassifier.computeAsymptoticLiftPx(dyUp, thresholdPx, maxLiftPx)
+                            val subtleShiftPx = (dx * 0.08f).coerceIn(-10f * density, 10f * density)
+                            val inRecentsZone = dyUp >= thresholdPx && dyUp > dxAbs * 0.85f
+                            visualOverlay?.updateBottomDrag(
+                                liftPx = liftPx,
+                                shiftX = subtleShiftPx,
+                                upwardProgress = (dyUp / thresholdPx).coerceIn(0f, 1.35f),
+                                horizontalProgress = 0f,
+                                recentsZone = inRecentsZone || recentsTriggered,
+                                switchArmed = false
+                            )
+
+                            if (inRecentsZone && !recentsTriggered && !ctsTriggered) {
+                                val movedFromAnchor = abs(event.rawX - holdAnchorX) + abs(event.rawY - holdAnchorY)
+                                if (!recentsHoldScheduled) {
+                                    holdAnchorX = event.rawX
+                                    holdAnchorY = event.rawY
+                                    recentsHoldScheduled = true
+                                    val holdMs = if (dyUp >= highPullRecentsPx) 80L else 130L
+                                    mainHandler.postDelayed(recentsHoldRunnable, holdMs)
+                                } else if (movedFromAnchor > holdJitterTolerancePx) {
+                                    holdAnchorX = event.rawX
+                                    holdAnchorY = event.rawY
+                                    mainHandler.removeCallbacks(recentsHoldRunnable)
+                                    val holdMs = if (dyUp >= highPullRecentsPx) 80L else 130L
+                                    mainHandler.postDelayed(recentsHoldRunnable, holdMs)
+                                }
+                            } else if (dyUp < thresholdPx * 0.58f && recentsHoldScheduled) {
+                                mainHandler.removeCallbacks(recentsHoldRunnable)
+                                recentsHoldScheduled = false
+                            }
+                        }
+                        else -> Unit
                     }
                     return true
                 }
@@ -549,61 +710,75 @@ class EdgeGestureOverlayManager(
                     recycleTracker()
                     visualOverlay?.endBottomDrag()
 
+                    val finalIntent = intent
+                    val wasHorizontalArmed = horizontalArmed
+                    intent = BottomGestureIntent.PENDING
+                    horizontalArmed = false
+
                     if (recentsTriggered || ctsTriggered) return true
 
                     val dyUp = startY - event.rawY
                     val dx = event.rawX - startX
                     val dxAbs = abs(dx)
 
-                    // Bottom corner diagonal swipe for Circle to Search.
-                    if (currentConfig.circleToSearchEnabled &&
-                        currentConfig.circleToSearchBinding == CircleToSearchBinding.CORNER_SWIPE
-                    ) {
-                        val fromLeftCorner = startX <= screenWidth * 0.18f && dx > thresholdPx * 0.65f
-                        val fromRightCorner = startX >= screenWidth * 0.82f && -dx > thresholdPx * 0.65f
-                        if ((fromLeftCorner || fromRightCorner) && dyUp >= thresholdPx * 0.65f) {
-                            performLongHaptic(this)
-                            triggerCircleToSearch()
-                            return true
-                        }
-                    }
-
-                    // Bottom horizontal app switch.
-                    val horizontalGesture = currentConfig.edgeQuickSwitch &&
-                        dyUp < thresholdPx * 0.75f &&
-                        (dxAbs >= thresholdPx * 0.8f || (abs(vx) >= fastSwitchVelocityPx && dxAbs >= thresholdPx * 0.45f))
-                    if (horizontalGesture) {
-                        performHaptic(this)
-                        triggerQuickSwitch()
-                        return true
-                    }
-
-                    // Bottom swipe up for Home, or deliberate slow high pull for Recents.
-                    val upwardGesture = (dyUp >= thresholdPx * 0.82f) ||
-                        (-vy >= fastHomeVelocityPx && dyUp >= thresholdPx * 0.52f)
-                    if (upwardGesture && dyUp > dxAbs * 0.6f) {
-                        val isLandscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-                        if (isLandscape && currentConfig.edgeLandscapeGuard) {
-                            val now = System.currentTimeMillis()
-                            if (now - lastLandscapeBottomSwipeMs > 2000L) {
-                                lastLandscapeBottomSwipeMs = now
-                                performHaptic(this)
-                                Toast.makeText(
-                                    context,
-                                    R.string.landscape_swipe_again_hint,
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                                return true
+                    when (finalIntent) {
+                        BottomGestureIntent.CORNER_CTS -> {
+                            val inwardDx = if (startX < screenWidth * 0.5f) dx else -dx
+                            if (inwardDx >= thresholdPx * 0.65f && dyUp >= thresholdPx * 0.65f) {
+                                performLongHaptic(this)
+                                triggerCircleToSearch()
                             }
                         }
-
-                        if (dyUp >= thresholdPx * 1.65f && -vy < fastHomeVelocityPx * 0.85f) {
-                            performLongHaptic(this)
-                            service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS)
-                        } else {
-                            performHaptic(this)
-                            service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
+                        BottomGestureIntent.HORIZONTAL_SWITCH -> {
+                            val committed = (wasHorizontalArmed && dxAbs >= thresholdPx * 0.62f) ||
+                                (abs(vx) >= fastSwitchVelocityPx && dxAbs >= thresholdPx * 0.45f)
+                            if (committed && currentConfig.edgeQuickSwitch) {
+                                val direction = if (dx > 0f) {
+                                    RecentAppTracker.SwitchDirection.OLDER
+                                } else {
+                                    RecentAppTracker.SwitchDirection.NEWER
+                                }
+                                if (!wasHorizontalArmed) performHaptic(this)
+                                val switched = onDirectionalAppSwitch(direction)
+                                if (!switched && direction == RecentAppTracker.SwitchDirection.OLDER) {
+                                    triggerQuickSwitchFallback()
+                                }
+                            }
                         }
+                        BottomGestureIntent.VERTICAL_NAV -> {
+                            // Pull-down cancel: releasing near the bottom edge cancels cleanly.
+                            if (dyUp < thresholdPx * 0.48f && -vy < fastHomeVelocityPx * 0.85f) {
+                                return true
+                            }
+                            val upwardGesture = (dyUp >= thresholdPx * 0.82f) ||
+                                (-vy >= fastHomeVelocityPx && dyUp >= thresholdPx * 0.52f)
+                            if (upwardGesture && dyUp > dxAbs * 0.7f) {
+                                val isLandscape = resources.configuration.orientation ==
+                                    Configuration.ORIENTATION_LANDSCAPE
+                                if (isLandscape && currentConfig.edgeLandscapeGuard) {
+                                    val now = System.currentTimeMillis()
+                                    if (now - lastLandscapeBottomSwipeMs > 2000L) {
+                                        lastLandscapeBottomSwipeMs = now
+                                        performHaptic(this)
+                                        Toast.makeText(
+                                            context,
+                                            R.string.landscape_swipe_again_hint,
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                        return true
+                                    }
+                                }
+
+                                if (dyUp >= thresholdPx * 1.65f && -vy < fastHomeVelocityPx * 0.85f) {
+                                    performLongHaptic(this)
+                                    service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS)
+                                } else {
+                                    performHaptic(this)
+                                    service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
+                                }
+                            }
+                        }
+                        else -> Unit
                     }
                     return true
                 }
@@ -611,6 +786,8 @@ class EdgeGestureOverlayManager(
                     mainHandler.removeCallbacks(ctsHoldRunnable)
                     mainHandler.removeCallbacks(recentsHoldRunnable)
                     recentsHoldScheduled = false
+                    horizontalArmed = false
+                    intent = BottomGestureIntent.PENDING
                     recycleTracker()
                     visualOverlay?.endBottomDrag()
                     return true
@@ -627,9 +804,12 @@ class EdgeGestureOverlayManager(
     }
 
     /**
-     * Full-screen non-touchable visual layer rendering:
-     * 1. Side edge indicator with subtle rim, armed spring pulse, and animated icon morphing.
-     * 2. Smoothly appearing bottom pill and unclipped rubber-band lift feedback (when system bar is hidden).
+     * Full-screen non-touchable visual layer styled after HyperOS 3.0 system navigation gestures:
+     * 1. Sleek organic side edge wave with smooth spring-interpolated chevron and redesigned
+     *    hold-morph into a rounded square (Recents) or circle (Circle to Search).
+     * 2. Native-proportioned HyperOS bottom pill (146dp x 3.7dp, 6dp bottom margin) with
+     *    restrained rubber-band lift (max 13.5dp), smooth horizontal app-switch slide, and
+     *    minimalist hardware-accelerated optical bloom only while actively armed.
      */
     private class GestureVisualOverlayView(
         context: Context,
@@ -637,8 +817,8 @@ class EdgeGestureOverlayManager(
         private val showBottomDragFeedback: Boolean
     ) : View(context) {
 
-        private val hyperOsDecel = PathInterpolator(0.22f, 1f, 0.36f, 1f)
-        private val springOvershoot = OvershootInterpolator(1.65f)
+        private val hyperOsDecel = PathInterpolator(0.20f, 0.96f, 0.28f, 1f)
+        private val smoothSpring = OvershootInterpolator(1.35f)
 
         private var sideActive = false
         private var sideIsLeft = true
@@ -661,19 +841,19 @@ class EdgeGestureOverlayManager(
         private var bottomLiftPx = 0f
         private var bottomShiftX = 0f
         private var bottomUpProgress = 0f
+        private var bottomHorizProgress = 0f
         private var bottomRecentsZone = false
-        private var bottomAccentPulse = 0f
+        private var bottomSwitchArmed = false
+        private var bottomGlowStrength = 0f
 
         private var appearAnimator: ValueAnimator? = null
         private var bottomSettleAnimator: ValueAnimator? = null
-        private var bottomPulseAnimator: ValueAnimator? = null
+        private var bottomGlowAnimator: ValueAnimator? = null
 
         private val sideBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(200, 22, 23, 28)
             style = Paint.Style.FILL
         }
         private val sideRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(46, 255, 255, 255)
             style = Paint.Style.STROKE
         }
         private val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -683,12 +863,10 @@ class EdgeGestureOverlayManager(
             strokeJoin = Paint.Join.ROUND
         }
         private val pillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(165, 228, 232, 240)
             style = Paint.Style.FILL
         }
-        private val pillGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(0, 255, 255, 255)
-            style = Paint.Style.FILL
+        private val pillStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
         }
 
         private val bgPath = Path()
@@ -696,13 +874,18 @@ class EdgeGestureOverlayManager(
         private val recentsRect = RectF()
         private val pillRect = RectF()
 
+        private fun isNightMode(): Boolean {
+            return (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+                Configuration.UI_MODE_NIGHT_YES
+        }
+
         fun playAppearAnimation() {
             appearAnimator?.cancel()
             appearProgress = 0f
             invalidate()
             appearAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
-                startDelay = 60L
-                duration = 340L
+                startDelay = 50L
+                duration = 320L
                 interpolator = hyperOsDecel
                 addUpdateListener { anim ->
                     appearProgress = anim.animatedValue as Float
@@ -725,8 +908,13 @@ class EdgeGestureOverlayManager(
 
             sideActive = true
             sideIsLeft = left
-            sideCenterY = if (sideProgress <= 0.05f) rawY else sideCenterY + (rawY - sideCenterY) * 0.42f
-            sideProgress = gestureProgress.coerceIn(0f, 1.3f)
+            sideCenterY = if (sideProgress <= 0.04f) rawY else sideCenterY + (rawY - sideCenterY) * 0.34f
+            val targetProgress = gestureProgress.coerceIn(0f, 1.24f)
+            sideProgress = if (sideProgress <= 0.02f) {
+                targetProgress
+            } else {
+                sideProgress + (targetProgress - sideProgress) * 0.52f
+            }
             sideArmed = isArmed
 
             if (isArmed && !wasArmed) {
@@ -744,8 +932,8 @@ class EdgeGestureOverlayManager(
 
         private fun triggerArmedPulse() {
             armedPulseAnimator?.cancel()
-            armedPulseAnimator = ValueAnimator.ofFloat(0.92f, 1.16f, 1f).apply {
-                duration = 200L
+            armedPulseAnimator = ValueAnimator.ofFloat(0.95f, 1.09f, 1f).apply {
+                duration = 210L
                 interpolator = hyperOsDecel
                 addUpdateListener { anim ->
                     armedPulse = anim.animatedValue as Float
@@ -759,8 +947,8 @@ class EdgeGestureOverlayManager(
             iconMorphAnimator?.cancel()
             iconMorphProgress = 0f
             iconMorphAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
-                duration = 240L
-                interpolator = springOvershoot
+                duration = 260L
+                interpolator = smoothSpring
                 addUpdateListener { anim ->
                     iconMorphProgress = anim.animatedValue as Float
                     invalidate()
@@ -773,7 +961,7 @@ class EdgeGestureOverlayManager(
             holdExpandAnimator?.cancel()
             val target = if (expanded) 1f else 0f
             holdExpandAnimator = ValueAnimator.ofFloat(holdExpandProgress, target).apply {
-                duration = 220L
+                duration = 240L
                 interpolator = hyperOsDecel
                 addUpdateListener { anim ->
                     holdExpandProgress = anim.animatedValue as Float
@@ -787,17 +975,17 @@ class EdgeGestureOverlayManager(
             if (!sideActive) return
             sideRetractAnimator?.cancel()
             val startProgress = sideProgress
-            if (startProgress <= 0.04f) {
+            if (startProgress <= 0.03f) {
                 resetSideState()
                 invalidate()
                 return
             }
             sideRetractAnimator = ValueAnimator.ofFloat(startProgress, 0f).apply {
-                duration = 190L
+                duration = 210L
                 interpolator = hyperOsDecel
                 addUpdateListener { anim ->
                     sideProgress = anim.animatedValue as Float
-                    if (sideProgress <= 0.02f) {
+                    if (sideProgress <= 0.015f) {
                         resetSideState()
                     }
                     invalidate()
@@ -822,18 +1010,28 @@ class EdgeGestureOverlayManager(
             bottomSettleAnimator?.cancel()
             bottomDragging = true
             bottomRecentsZone = false
+            bottomSwitchArmed = false
             invalidate()
         }
 
-        fun updateBottomDrag(liftPx: Float, shiftX: Float, upwardProgress: Float, recentsZone: Boolean) {
+        fun updateBottomDrag(
+            liftPx: Float,
+            shiftX: Float,
+            upwardProgress: Float,
+            horizontalProgress: Float,
+            recentsZone: Boolean,
+            switchArmed: Boolean
+        ) {
             if (!showBottomDragFeedback) return
             bottomLiftPx = liftPx
             bottomShiftX = shiftX
             bottomUpProgress = upwardProgress
+            bottomHorizProgress = horizontalProgress
             if (recentsZone && !bottomRecentsZone) {
                 pulseBottomAccent()
             }
             bottomRecentsZone = recentsZone
+            bottomSwitchArmed = switchArmed
             invalidate()
         }
 
@@ -846,12 +1044,12 @@ class EdgeGestureOverlayManager(
 
         fun pulseBottomAccent() {
             if (!showBottomDragFeedback) return
-            bottomPulseAnimator?.cancel()
-            bottomPulseAnimator = ValueAnimator.ofFloat(0f, 1f, 0.35f).apply {
-                duration = 260L
+            bottomGlowAnimator?.cancel()
+            bottomGlowAnimator = ValueAnimator.ofFloat(bottomGlowStrength, 1f, 0.45f).apply {
+                duration = 280L
                 interpolator = hyperOsDecel
                 addUpdateListener { anim ->
-                    bottomAccentPulse = anim.animatedValue as Float
+                    bottomGlowStrength = anim.animatedValue as Float
                     invalidate()
                 }
                 start()
@@ -862,7 +1060,13 @@ class EdgeGestureOverlayManager(
             if (!showBottomDragFeedback) return
             bottomDragging = false
             bottomRecentsZone = false
-            if (bottomLiftPx == 0f && bottomShiftX == 0f && bottomUpProgress == 0f && bottomAccentPulse == 0f) {
+            bottomSwitchArmed = false
+            if (bottomLiftPx == 0f &&
+                bottomShiftX == 0f &&
+                bottomUpProgress == 0f &&
+                bottomHorizProgress == 0f &&
+                bottomGlowStrength == 0f
+            ) {
                 invalidate()
                 return
             }
@@ -870,16 +1074,18 @@ class EdgeGestureOverlayManager(
             val startLift = bottomLiftPx
             val startShift = bottomShiftX
             val startUp = bottomUpProgress
-            val startPulse = bottomAccentPulse
+            val startHoriz = bottomHorizProgress
+            val startGlow = bottomGlowStrength
             bottomSettleAnimator = ValueAnimator.ofFloat(1f, 0f).apply {
-                duration = 220L
+                duration = 250L
                 interpolator = hyperOsDecel
                 addUpdateListener { anim ->
                     val f = anim.animatedValue as Float
                     bottomLiftPx = startLift * f
                     bottomShiftX = startShift * f
                     bottomUpProgress = startUp * f
-                    bottomAccentPulse = startPulse * f
+                    bottomHorizProgress = startHoriz * f
+                    bottomGlowStrength = startGlow * f
                     invalidate()
                 }
                 start()
@@ -893,13 +1099,16 @@ class EdgeGestureOverlayManager(
             holdExpandAnimator?.cancel()
             appearAnimator?.cancel()
             bottomSettleAnimator?.cancel()
-            bottomPulseAnimator?.cancel()
+            bottomGlowAnimator?.cancel()
             resetSideState()
             bottomDragging = false
             bottomLiftPx = 0f
             bottomShiftX = 0f
             bottomUpProgress = 0f
-            bottomAccentPulse = 0f
+            bottomHorizProgress = 0f
+            bottomRecentsZone = false
+            bottomSwitchArmed = false
+            bottomGlowStrength = 0f
         }
 
         override fun onDraw(canvas: Canvas) {
@@ -909,51 +1118,60 @@ class EdgeGestureOverlayManager(
         }
 
         private fun drawSideIndicator(canvas: Canvas) {
-            if (!sideActive || sideProgress <= 0.03f) return
+            if (!sideActive || sideProgress <= 0.025f) return
             val d = resources.displayMetrics.density
+            val night = isNightMode()
             val clamped = min(sideProgress, 1.18f)
-            val eased = 1f - (1f - min(clamped, 1f)) * (1f - min(clamped, 1f))
-            val extraWidth = holdExpandProgress * (7f * d)
-            val bulgeWidth = (27f * d) * eased + (clamped - 1f).coerceAtLeast(0f) * (10f * d) + extraWidth
-            val halfHeight = (70f * d) * (0.84f + 0.16f * eased) + holdExpandProgress * (4f * d)
+            val norm = min(clamped, 1f)
+            // Cubic ease-out curve matching HyperOS GestureBackArrowView feel.
+            val inv = 1f - norm
+            val eased = 1f - inv * inv * inv
+
+            val extraWidth = holdExpandProgress * (6.0f * d)
+            val bulgeWidth = (25.5f * d) * eased + (clamped - 1f).coerceAtLeast(0f) * (8.5f * d) + extraWidth
+            val halfHeight = (76f * d) * (0.86f + 0.14f * eased) + holdExpandProgress * (5f * d)
             val edgeX = if (sideIsLeft) 0f else width.toFloat()
             val dir = if (sideIsLeft) 1f else -1f
 
-            sideBgPaint.alpha = (202 * eased).toInt().coerceIn(0, 210)
-            sideRimPaint.strokeWidth = 1f * d
-            sideRimPaint.alpha = (48 * eased).toInt().coerceIn(0, 56)
+            sideBgPaint.color = if (night) Color.rgb(20, 22, 27) else Color.rgb(28, 31, 38)
+            sideBgPaint.alpha = (222 * eased).toInt().coerceIn(0, 226)
+            sideRimPaint.color = Color.WHITE
+            sideRimPaint.strokeWidth = 0.75f * d
+            sideRimPaint.alpha = (54 * eased).toInt().coerceIn(0, 58)
 
             bgPath.reset()
             bgPath.moveTo(edgeX, sideCenterY - halfHeight)
             bgPath.cubicTo(
-                edgeX, sideCenterY - halfHeight * 0.48f,
-                edgeX + dir * bulgeWidth, sideCenterY - halfHeight * 0.28f,
+                edgeX, sideCenterY - halfHeight * 0.50f,
+                edgeX + dir * bulgeWidth, sideCenterY - halfHeight * 0.27f,
                 edgeX + dir * bulgeWidth, sideCenterY
             )
             bgPath.cubicTo(
-                edgeX + dir * bulgeWidth, sideCenterY + halfHeight * 0.28f,
-                edgeX, sideCenterY + halfHeight * 0.48f,
+                edgeX + dir * bulgeWidth, sideCenterY + halfHeight * 0.27f,
+                edgeX, sideCenterY + halfHeight * 0.50f,
                 edgeX, sideCenterY + halfHeight
             )
             bgPath.close()
             canvas.drawPath(bgPath, sideBgPaint)
             canvas.drawPath(bgPath, sideRimPaint)
 
-            if (eased > 0.28f) {
-                val baseAlpha = ((eased - 0.28f) / 0.72f).coerceIn(0f, 1f)
-                val iconCenterX = edgeX + dir * (bulgeWidth * 0.48f)
+            if (eased > 0.24f) {
+                val baseAlpha = ((eased - 0.24f) / 0.76f).coerceIn(0f, 1f)
+                val iconCenterX = edgeX + dir * (bulgeWidth * 0.46f)
                 val morph = iconMorphProgress.coerceIn(0f, 1.25f)
 
-                if (morph < 0.85f && previousHoldAction != currentHoldAction) {
-                    val outFraction = (1f - morph / 0.85f).coerceIn(0f, 1f)
+                if (morph < 0.82f && previousHoldAction != currentHoldAction) {
+                    val outFraction = (1f - morph / 0.82f).coerceIn(0f, 1f)
                     val outAlpha = (baseAlpha * outFraction * 220f).toInt().coerceIn(0, 255)
-                    val outScale = 0.62f + 0.38f * outFraction
+                    val outScale = 0.64f + 0.36f * outFraction
+                    val outRot = (1f - outFraction) * (if (sideIsLeft) -16f else 16f)
                     drawSideActionIcon(
                         canvas = canvas,
                         action = previousHoldAction,
                         cx = iconCenterX,
                         cy = sideCenterY,
                         scale = outScale,
+                        rotationDeg = outRot,
                         alpha = outAlpha,
                         density = d,
                         eased = eased
@@ -961,14 +1179,20 @@ class EdgeGestureOverlayManager(
                 }
 
                 val inFraction = morph.coerceIn(0f, 1f)
-                val inAlpha = (baseAlpha * inFraction * (if (sideArmed) 255f else 190f)).toInt().coerceIn(0, 255)
-                val inScale = (0.65f + 0.35f * morph) * armedPulse
+                val inAlpha = (baseAlpha * inFraction * (if (sideArmed) 255f else 196f)).toInt().coerceIn(0, 255)
+                val inScale = (0.68f + 0.32f * morph) * armedPulse
+                val inRot = if (previousHoldAction != currentHoldAction) {
+                    (1f - inFraction) * (if (sideIsLeft) 16f else -16f)
+                } else {
+                    0f
+                }
                 drawSideActionIcon(
                     canvas = canvas,
                     action = currentHoldAction,
                     cx = iconCenterX,
                     cy = sideCenterY,
                     scale = inScale,
+                    rotationDeg = inRot,
                     alpha = inAlpha,
                     density = d,
                     eased = eased
@@ -982,28 +1206,32 @@ class EdgeGestureOverlayManager(
             cx: Float,
             cy: Float,
             scale: Float,
+            rotationDeg: Float,
             alpha: Int,
             density: Float,
             eased: Float
         ) {
             if (alpha <= 2) return
             iconPaint.alpha = alpha
-            iconPaint.strokeWidth = (if (sideArmed) 2.45f else 2.05f) * density
+            iconPaint.strokeWidth = (if (sideArmed) 2.25f else 1.95f) * density
 
             canvas.save()
             canvas.scale(scale, scale, cx, cy)
+            if (rotationDeg != 0f) {
+                canvas.rotate(rotationDeg, cx, cy)
+            }
             when (action) {
                 SideHoldAction.CIRCLE_TO_SEARCH -> {
-                    canvas.drawCircle(cx, cy, 6.0f * density, iconPaint)
+                    canvas.drawCircle(cx, cy, 5.7f * density, iconPaint)
                 }
                 SideHoldAction.RECENTS -> {
-                    val halfBox = 5.8f * density
+                    val halfBox = 5.5f * density
                     recentsRect.set(cx - halfBox, cy - halfBox, cx + halfBox, cy + halfBox)
-                    canvas.drawRoundRect(recentsRect, 2.5f * density, 2.5f * density, iconPaint)
+                    canvas.drawRoundRect(recentsRect, 2.7f * density, 2.7f * density, iconPaint)
                 }
                 SideHoldAction.NONE -> {
-                    val arrowSize = (if (sideArmed) 6.6f else 5.6f) * density
-                    val openFactor = 0.38f + 0.12f * eased
+                    val arrowSize = (if (sideArmed) 6.2f else 5.4f) * density
+                    val openFactor = 0.40f + 0.10f * eased
                     arrowPath.reset()
                     if (sideIsLeft) {
                         arrowPath.moveTo(cx + arrowSize * openFactor, cy - arrowSize)
@@ -1022,41 +1250,74 @@ class EdgeGestureOverlayManager(
 
         private fun drawBottomPill(canvas: Canvas) {
             if (!showRestingPill && !showBottomDragFeedback) return
-            val isInteracting = bottomDragging || bottomLiftPx > 0.5f || abs(bottomShiftX) > 0.5f || bottomAccentPulse > 0.02f
+            val isInteracting = bottomDragging ||
+                bottomLiftPx > 0.4f ||
+                abs(bottomShiftX) > 0.4f ||
+                bottomGlowStrength > 0.02f
             if (!showRestingPill && !isInteracting) return
 
             val d = resources.displayMetrics.density
+            val night = isNightMode()
+            val isLandscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
             val appear = if (showRestingPill) appearProgress.coerceIn(0f, 1f) else 1f
-            val baseWidth = (width * 0.34f).coerceIn(96f * d, 152f * d)
 
-            val dragExpand = 1f + min(bottomUpProgress, 1.2f) * 0.14f + bottomAccentPulse * 0.12f
-            val widthFactor = (0.78f + 0.22f * appear) * dragExpand
-            val pillWidth = baseWidth * widthFactor
-            val pillHeight = (4.2f + bottomAccentPulse * 1.4f) * d
+            // Matches HyperOS 3.0 NavigationHandle dimensions (146dp portrait / 220dp landscape, 3.7dp height).
+            val targetBaseWidth = if (isLandscape) 220f * d else 146f * d
+            val baseWidth = targetBaseWidth.coerceIn(width * 0.30f, width * 0.42f)
 
-            val appearOffsetY = (1f - appear) * (10f * d)
+            val upStretch = min(bottomUpProgress, 1.2f) * (9f * d)
+            val horizStretch = min(bottomHorizProgress, 1.2f) * (10f * d)
+            val widthScale = 0.84f + 0.16f * appear
+            val pillWidth = (baseWidth + upStretch + horizStretch) * widthScale
+            val pillHeight = (3.7f + bottomGlowStrength * 0.55f) * d
+
+            val appearOffsetY = (1f - appear) * (8f * d)
             val baseBottomMargin = 6f * d
             val left = (width - pillWidth) * 0.5f + bottomShiftX
             val top = height - baseBottomMargin - pillHeight - bottomLiftPx + appearOffsetY
 
-            val interactionVisibility = if (showRestingPill) {
+            val visibility = if (showRestingPill) {
                 appear
             } else {
-                min(1f, (bottomLiftPx / (6f * d)).coerceAtLeast(abs(bottomShiftX) / (10f * d)))
+                min(1f, (bottomLiftPx / (5f * d)).coerceAtLeast(abs(bottomShiftX) / (10f * d)))
             }
 
-            if (bottomAccentPulse > 0.02f || bottomRecentsZone) {
-                val glowStrength = (if (bottomRecentsZone) 0.55f else 0f).coerceAtLeast(bottomAccentPulse)
-                pillGlowPaint.alpha = (glowStrength * 72f * interactionVisibility).toInt().coerceIn(0, 90)
-                val pad = 3.5f * d
-                pillRect.set(left - pad, top - pad, left + pillWidth + pad, top + pillHeight + pad)
-                canvas.drawRoundRect(pillRect, (pillHeight + pad * 2f) * 0.5f, (pillHeight + pad * 2f) * 0.5f, pillGlowPaint)
+            // Minimalist optical bloom using GPU-accelerated Gaussian shadowLayer only when actively armed.
+            val activeGlow = max(
+                bottomGlowStrength,
+                if (bottomRecentsZone || bottomSwitchArmed) 0.55f else 0f
+            ).coerceIn(0f, 1f) * visibility
+
+            if (activeGlow > 0.02f) {
+                val glowRadius = (5.5f * d) * activeGlow
+                val glowAlpha = ((if (night) 78f else 64f) * activeGlow).toInt().coerceIn(0, 82)
+                val glowColor = if (night) {
+                    Color.argb(glowAlpha, 255, 255, 255)
+                } else {
+                    Color.argb(glowAlpha, 230, 238, 255)
+                }
+                pillPaint.setShadowLayer(glowRadius, 0f, 0f, glowColor)
+            } else {
+                pillPaint.clearShadowLayer()
             }
 
-            val baseAlpha = if (isInteracting) 225 else 155
-            pillPaint.alpha = (baseAlpha * interactionVisibility).toInt().coerceIn(0, 240)
+            val baseAlpha = if (isInteracting) {
+                if (night) 232 else 214
+            } else {
+                if (night) 182 else 174
+            }
+            pillPaint.color = if (night) Color.WHITE else Color.rgb(25, 25, 25)
+            pillPaint.alpha = (baseAlpha * visibility).toInt().coerceIn(0, 238)
+
             pillRect.set(left, top, left + pillWidth, top + pillHeight)
-            canvas.drawRoundRect(pillRect, pillHeight * 0.5f, pillHeight * 0.5f, pillPaint)
+            val cornerRadius = pillHeight * 0.5f
+            canvas.drawRoundRect(pillRect, cornerRadius, cornerRadius, pillPaint)
+
+            // Hairline contrast rim keeps the translucent HyperOS pill legible on both light and dark apps.
+            pillStrokePaint.strokeWidth = 0.5f * d
+            pillStrokePaint.color = if (night) Color.BLACK else Color.WHITE
+            pillStrokePaint.alpha = ((if (night) 38f else 52f) * visibility).toInt().coerceIn(0, 60)
+            canvas.drawRoundRect(pillRect, cornerRadius, cornerRadius, pillStrokePaint)
         }
     }
 }

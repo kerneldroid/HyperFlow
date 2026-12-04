@@ -30,8 +30,8 @@ android {
         applicationId = "io.github.kerneldroid.hyperflow"
         minSdk = 29
         targetSdk = 36
-        versionCode = 12
-        versionName = "1.8.3"
+        versionCode = 13
+        versionName = "1.9.0"
     }
 
     dependenciesInfo {
