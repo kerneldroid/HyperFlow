@@ -11,7 +11,7 @@
 1. Install the official signed APK (`io.github.kerneldroid.hyperflow`).
 2. Open HyperFlow → **Settings → Restricted settings** (or Android **App info → top-right menu → Allow restricted settings**).
 3. Open **Accessibility settings** and enable **HyperFlow**.
-   - HyperFlow declares `canRetrieveWindowContent="false"` and never reads on-screen text or passwords.
+   - HyperFlow only reads launcher icon coordinates on the active Home screen (for close-to-icon animations) and replays unused edge taps; it never reads passwords, messages, or non-launcher app content, and never requests internet access.
 
 ## Step 2: Keep HyperFlow Alive in HyperOS
 

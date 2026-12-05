@@ -255,4 +255,22 @@
     <string name="safety_emergency_restore">Экстренно вернуть системную навигацию</string>
     <string name="safety_last_error">Последняя ошибка</string>
 
+
+    <!-- Доработки аудита и clean-room функции -->
+    <string name="edge_passthrough_title">Проброс касаний у краёв</string>
+    <string name="edge_passthrough_summary">Передавать короткие нажатия в зонах жестов приложению под ними через dispatchGesture</string>
+    <string name="tile_banking_mode_title">Режим «Банки» на плитке шторки</string>
+    <string name="tile_banking_mode_summary">Полностью отключать службу Accessibility при выключении HyperFlow с плитки</string>
+    <string name="nav_open_hyperos_settings_title">Системные настройки навигации</string>
+    <string name="nav_open_hyperos_settings_summary">Открыть напрямую выбор способа навигации HyperOS / Android</string>
+    <string name="safety_clean_uninstall">Полный сброс перед удалением (вернуть всё по умолчанию)</string>
+    <string name="diag_copy_report">Копировать диагностический отчёт (Markdown)</string>
+    <string name="diag_report_copied">Диагностический отчёт скопирован в буфер обмена</string>
+    <string name="diag_a11y_state">Статус Accessibility</string>
+    <string name="diag_a11y_running">Работает (живой процесс)</string>
+    <string name="diag_a11y_bound">Привязан (запускается)</string>
+    <string name="diag_a11y_dead">Остановлен системой (нужен перезапуск)</string>
+    <string name="diag_a11y_disabled">Отключён</string>
+    <string name="about_clean_room_credits">Чистая реализация под Apache-2.0. Спасибо сообществу и проекту HyperGesture за исследования навигации HyperOS и UX-идеи (проброс тапов, режим «Банки» на плитке, поддержка Screen Pinning). GPL-код не используется и не заимствован.</string>
+
 </resources>

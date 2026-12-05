@@ -221,15 +221,24 @@ internal object RemoteTransitionEngine {
     private var reflectionFailed: Boolean = false
 
     @Volatile
+    private var lastFailureReason: String = ""
+
+    @Volatile
     private var activeFinishRunnable: Runnable? = null
 
     private val transitionInFlight = AtomicBoolean(false)
+    private val transitionSequence = java.util.concurrent.atomic.AtomicLong(0L)
 
     @Volatile
     private var transitionStartUptimeMs: Long = 0L
 
+    fun getLastFailureReason(): String = lastFailureReason
+
     private fun getCache(): ReflectionCache? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return null
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            lastFailureReason = "Android 14+ required (API ${Build.VERSION.SDK_INT})"
+            return null
+        }
         cachedReflection?.let { return it }
         if (reflectionFailed) return null
         return synchronized(this) {
@@ -238,9 +247,11 @@ internal object RemoteTransitionEngine {
             try {
                 val c = ReflectionCache()
                 cachedReflection = c
+                lastFailureReason = ""
                 c
             } catch (t: Throwable) {
                 Log.e(TAG, "Failed to initialize RemoteTransition reflection cache", t)
+                lastFailureReason = "${t.javaClass.simpleName}: ${t.message.orEmpty()}".take(180)
                 reflectionFailed = true
                 null
             }
@@ -346,6 +357,7 @@ internal object RemoteTransitionEngine {
         debugName: String
     ): Boolean {
         return try {
+            val mySeq = transitionSequence.incrementAndGet()
             transitionInFlight.set(true)
             transitionStartUptimeMs = SystemClock.uptimeMillis()
             val remoteBinder = RemoteTransitionBinder(cache, spec)
@@ -387,12 +399,16 @@ internal object RemoteTransitionEngine {
                 ) as? Int ?: -1
             }
             if (result < 0) {
-                transitionInFlight.set(false)
+                if (transitionSequence.get() == mySeq) {
+                    transitionInFlight.set(false)
+                }
+                lastFailureReason = "startActivityAsUser returned $result"
                 false
             } else {
-                // Safety auto-release in case WM Core aborts without calling onTransitionConsumed.
+                // Sequence-scoped safety auto-release: only clears transitionInFlight if no
+                // newer transition has started since mySeq.
                 animHandler.postDelayed({
-                    if (SystemClock.uptimeMillis() - transitionStartUptimeMs >= spec.durationMs + 500L) {
+                    if (transitionSequence.get() == mySeq) {
                         transitionInFlight.set(false)
                     }
                 }, spec.durationMs.toLong() + 550L)
@@ -400,6 +416,7 @@ internal object RemoteTransitionEngine {
             }
         } catch (t: Throwable) {
             transitionInFlight.set(false)
+            lastFailureReason = "${t.javaClass.simpleName}: ${t.message.orEmpty()}".take(180)
             Log.e(TAG, "startIntentWithRemoteTransition failed ($debugName)", t)
             false
         }

@@ -1,10 +1,15 @@
 package io.github.kerneldroid.hyperflow.system
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.database.ContentObserver
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
+import androidx.core.content.ContextCompat
 import io.github.kerneldroid.hyperflow.data.NavHideStrategy
 import io.github.kerneldroid.hyperflow.shizuku.ShizukuNavController
 import io.github.kerneldroid.hyperflow.shizuku.ShizukuStatus
@@ -13,6 +18,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 sealed class NavWriteResult {
     data object Success : NavWriteResult()
@@ -36,6 +43,12 @@ object NavBarGuard {
     private const val OVERLAY_HYPEROS_NAV_BAR = "com.android.systemui.navigation.bar.overlay"
     private const val OVERLAY_HYPEROS_GESTURE_LINE = "com.android.systemui.gesture.line.overlay"
 
+    private const val ACTION_PREFERRED_ACTIVITY_CHANGED =
+        "android.intent.action.ACTION_PREFERRED_ACTIVITY_CHANGED"
+
+    private val RECOVERY_BACKOFF_MS = longArrayOf(0L, 150L, 350L, 700L, 1200L)
+
+    private val writeMutex = Mutex()
     private val watchdogLock = Any()
 
     @Volatile
@@ -45,10 +58,10 @@ object NavBarGuard {
     private var recoveryJob: Job? = null
 
     @Volatile
-    private var lastFailureTimeMs = 0L
+    private var lastFailureUptimeMs = 0L
 
     @Volatile
-    private var suppressWatchdogUntilMs = 0L
+    private var suppressWatchdogUntilUptimeMs = 0L
 
     @Volatile
     private var activeHidePill = false
@@ -59,10 +72,25 @@ object NavBarGuard {
     @Volatile
     private var activeScope: CoroutineScope? = null
 
-    private val mainHandler = Handler(Looper.getMainLooper())
+    private val mainHandler: Handler by lazy { Handler(Looper.getMainLooper()) }
 
     @Volatile
     private var settingsObserver: ContentObserver? = null
+
+    @Volatile
+    private var preferredHomeReceiver: BroadcastReceiver? = null
+
+    /**
+     * Pure helper: without Shizuku overlay control, AOSP_GESTURAL_INSET falls back to
+     * force_fsg_nav_bar=1 so both apply() and isAlreadyApplied() stay consistent.
+     */
+    internal fun expectedForceFsgValue(strategy: NavHideStrategy, hasShizuku: Boolean): Int {
+        return when {
+            strategy == NavHideStrategy.HYPEROS_FSG_ZERO_INSET -> 1
+            hasShizuku -> 0
+            else -> 1
+        }
+    }
 
     fun isAlreadyApplied(
         context: Context,
@@ -73,7 +101,8 @@ object NavBarGuard {
         val fsg = runCatching { Settings.Global.getInt(cr, KEY_FORCE_FSG) }.getOrNull()
         val nav = runCatching { Settings.Secure.getInt(cr, KEY_NAV_MODE) }.getOrNull()
         val line = runCatching { Settings.Global.getInt(cr, KEY_HIDE_GESTURE_LINE) }.getOrNull()
-        val expectedFsg = if (strategy == NavHideStrategy.AOSP_GESTURAL_INSET) 0 else 1
+        val hasShizuku = ShizukuNavController.getStatus() == ShizukuStatus.AUTHORIZED
+        val expectedFsg = expectedForceFsgValue(strategy, hasShizuku)
         val expectedLine = if (hideGestureLine) 1 else 0
         return fsg == expectedFsg && nav == 2 && (line == null || line == expectedLine)
     }
@@ -83,9 +112,9 @@ object NavBarGuard {
         strategy: NavHideStrategy,
         hideGestureLine: Boolean,
         force: Boolean = false
-    ): NavWriteResult {
+    ): NavWriteResult = writeMutex.withLock {
         if (!force && isAlreadyApplied(context, strategy, hideGestureLine)) {
-            return NavWriteResult.Success
+            return@withLock NavWriteResult.Success
         }
 
         val hideVal = if (hideGestureLine) 1 else 0
@@ -93,10 +122,10 @@ object NavBarGuard {
         val hasSecure = HyperOsDiagnostics.hasWriteSecureSettings(context)
 
         if (!hasShizuku && !hasSecure) {
-            return NavWriteResult.NoPrivilege
+            return@withLock NavWriteResult.NoPrivilege
         }
 
-        val desiredFsg = if (strategy == NavHideStrategy.AOSP_GESTURAL_INSET) 0 else 1
+        val desiredFsg = expectedForceFsgValue(strategy, hasShizuku)
 
         if (hasShizuku) {
             val cmd = buildString {
@@ -109,7 +138,6 @@ object NavBarGuard {
                 append("cmd overlay disable --user current $OVERLAY_THREE_BUTTON 2>/dev/null; ")
                 append("cmd overlay disable --user current $OVERLAY_HYPEROS_NAV_BAR 2>/dev/null; ")
                 if (strategy == NavHideStrategy.AOSP_GESTURAL_INSET) {
-                    // Keep SystemUI NavigationBar alive in AOSP Gestural mode for 24dp bottom insets.
                     append("cmd overlay disable --user current $OVERLAY_HYPEROS_GESTURE_LINE 2>/dev/null; ")
                     append("cmd overlay enable --user current $OVERLAY_GESTURAL 2>/dev/null")
                 } else {
@@ -127,37 +155,37 @@ object NavBarGuard {
                 val readNav = runCatching {
                     Settings.Secure.getInt(context.contentResolver, KEY_NAV_MODE)
                 }.getOrNull()
-                return if (readNav == 2 || readNav == null) {
+                return@withLock if (readNav == 2 || readNav == null) {
                     NavWriteResult.Success
                 } else {
                     NavWriteResult.Failed("navigation_mode=$readNav")
                 }
             }
             if (!hasSecure) {
-                return NavWriteResult.Failed(result.exceptionOrNull()?.message ?: "shell_failed")
+                return@withLock NavWriteResult.Failed(result.exceptionOrNull()?.message ?: "shell_failed")
             }
         }
 
         // Fallback when only WRITE_SECURE_SETTINGS is available (cannot toggle SystemUI overlays).
-        val fallbackFsg = if (strategy == NavHideStrategy.AOSP_GESTURAL_INSET) 1 else desiredFsg
-        return writeViaContentResolver(context, forceFsg = fallbackFsg, navMode = 2, hideLine = hideVal)
+        val fallbackFsg = expectedForceFsgValue(strategy, hasShizuku = false)
+        writeViaContentResolver(context, forceFsg = fallbackFsg, navMode = 2, hideLine = hideVal)
     }
 
-    suspend fun restoreThreeButtonBar(context: Context): NavWriteResult {
-        // Suppress watchdog recovery briefly so explicit user restoration is not undone.
-        suppressWatchdogUntilMs = System.currentTimeMillis() + 3_500L
+    suspend fun restoreThreeButtonBar(context: Context): NavWriteResult = writeMutex.withLock {
+        suppressWatchdogUntilUptimeMs = SystemClock.uptimeMillis() + 3_500L
         recoveryJob?.cancel()
 
         val hasShizuku = ShizukuNavController.getStatus() == ShizukuStatus.AUTHORIZED
         val hasSecure = HyperOsDiagnostics.hasWriteSecureSettings(context)
 
         if (!hasShizuku && !hasSecure) {
-            return NavWriteResult.NoPrivilege
+            return@withLock NavWriteResult.NoPrivilege
         }
 
         if (hasShizuku) {
             val cmd = buildString {
                 append("settings put global $KEY_FORCE_FSG 0; ")
+                append("settings put global $KEY_HIDE_GESTURE_LINE 0; ")
                 append("settings put --user current secure $KEY_NAV_MODE 0; ")
                 append("settings put --user 0 secure $KEY_NAV_MODE 0; ")
                 append("settings put --user current secure $KEY_NAV_MODE_RESTORE 0; ")
@@ -168,19 +196,19 @@ object NavBarGuard {
             }
             val result = ShizukuNavController.runShellCommand(context, cmd)
             if (result.isSuccess) {
-                return NavWriteResult.Success
+                return@withLock NavWriteResult.Success
             }
             if (!hasSecure) {
-                return NavWriteResult.Failed(result.exceptionOrNull()?.message ?: "shell_failed")
+                return@withLock NavWriteResult.Failed(result.exceptionOrNull()?.message ?: "shell_failed")
             }
         }
 
-        return writeViaContentResolver(context, forceFsg = 0, navMode = 0, hideLine = null)
+        writeViaContentResolver(context, forceFsg = 0, navMode = 0, hideLine = 0)
     }
 
-    suspend fun setKeyboardGapFix(context: Context, enabled: Boolean): NavWriteResult {
+    suspend fun setKeyboardGapFix(context: Context, enabled: Boolean): NavWriteResult = writeMutex.withLock {
         if (ShizukuNavController.getStatus() != ShizukuStatus.AUTHORIZED) {
-            return NavWriteResult.NoPrivilege
+            return@withLock NavWriteResult.NoPrivilege
         }
         val cmd = if (enabled) {
             "pm disable-user --user 0 $OVERLAY_HYPEROS_GESTURE_LINE"
@@ -189,12 +217,36 @@ object NavBarGuard {
         }
         val res = ShizukuNavController.runShellExitCode(context, cmd)
         val exitCode = res.getOrNull()
-        return if (res.isSuccess && exitCode == 0) {
+        if (res.isSuccess && exitCode == 0) {
             NavWriteResult.Success
         } else {
             val reason = res.exceptionOrNull()?.message ?: "exit=$exitCode"
             NavWriteResult.Failed(reason)
         }
+    }
+
+    /**
+     * Clean uninstall preparation: reverts all HyperFlow system modifications (3-button bar,
+     * gesture-line overlay package re-enable, hide_gesture_line=0, and animation scales -> 1.0x).
+     */
+    suspend fun cleanUninstallReset(
+        context: Context,
+        resetAnimationScales: Boolean = true
+    ): NavWriteResult {
+        suppressWatchdogUntilUptimeMs = SystemClock.uptimeMillis() + 10_000L
+        stopWatchdogGuard(context)
+
+        val hasShizuku = ShizukuNavController.getStatus() == ShizukuStatus.AUTHORIZED
+        if (hasShizuku) {
+            // Re-enable gesture line overlay in case keyboardGapFix disabled it.
+            ShizukuNavController.runShellExitCode(context, "pm enable $OVERLAY_HYPEROS_GESTURE_LINE")
+        }
+        if (resetAnimationScales) {
+            AnimationScaleController.writeScale(context, AnimationScaleController.KEY_WINDOW, 1.0f)
+            AnimationScaleController.writeScale(context, AnimationScaleController.KEY_TRANSITION, 1.0f)
+            AnimationScaleController.writeScale(context, AnimationScaleController.KEY_ANIMATOR, 1.0f)
+        }
+        return restoreThreeButtonBar(context)
     }
 
     private fun writeViaContentResolver(
@@ -223,6 +275,33 @@ object NavBarGuard {
         }
     }
 
+    private fun triggerRecoverySweep(appContext: Context, scope: CoroutineScope) {
+        val now = SystemClock.uptimeMillis()
+        if (now < suppressWatchdogUntilUptimeMs) return
+        if (now - lastFailureUptimeMs < 5_000L) return
+
+        recoveryJob?.cancel()
+        recoveryJob = scope.launch(Dispatchers.IO) {
+            for (delayMs in RECOVERY_BACKOFF_MS) {
+                if (delayMs > 0L) delay(delayMs)
+                if (SystemClock.uptimeMillis() < suppressWatchdogUntilUptimeMs) return@launch
+                val res = applyFullScreenGestures(
+                    appContext,
+                    activeStrategy,
+                    activeHidePill,
+                    force = true
+                )
+                if (res !is NavWriteResult.Success) {
+                    lastFailureUptimeMs = SystemClock.uptimeMillis()
+                    return@launch
+                }
+                if (isAlreadyApplied(appContext, activeStrategy, activeHidePill)) {
+                    return@launch
+                }
+            }
+        }
+    }
+
     fun startWatchdogGuard(
         context: Context,
         scope: CoroutineScope,
@@ -240,9 +319,9 @@ object NavBarGuard {
             val appContext = context.applicationContext
             val observer = object : ContentObserver(mainHandler) {
                 override fun onChange(selfChange: Boolean) {
-                    val now = System.currentTimeMillis()
-                    if (now < suppressWatchdogUntilMs) return
-                    if (now - lastFailureTimeMs < 5_000L) return
+                    val now = SystemClock.uptimeMillis()
+                    if (now < suppressWatchdogUntilUptimeMs) return
+                    if (now - lastFailureUptimeMs < 5_000L) return
 
                     val cr = appContext.contentResolver
                     val currentFsg = runCatching { Settings.Global.getInt(cr, KEY_FORCE_FSG) }.getOrDefault(1)
@@ -254,27 +333,15 @@ object NavBarGuard {
                     }
 
                     if (needsRecovery) {
-                        recoveryJob?.cancel()
-                        recoveryJob = scope.launch(Dispatchers.IO) {
-                            repeat(3) { attempt ->
-                                if (attempt > 0) delay(110L)
-                                if (System.currentTimeMillis() < suppressWatchdogUntilMs) return@launch
-                                val res = applyFullScreenGestures(
-                                    appContext,
-                                    activeStrategy,
-                                    activeHidePill,
-                                    force = true
-                                )
-                                if (res !is NavWriteResult.Success) {
-                                    lastFailureTimeMs = System.currentTimeMillis()
-                                    return@launch
-                                }
-                                if (isAlreadyApplied(appContext, activeStrategy, activeHidePill)) {
-                                    return@launch
-                                }
-                            }
-                        }
+                        triggerRecoverySweep(appContext, scope)
                     }
+                }
+            }
+
+            val homeReceiver = object : BroadcastReceiver() {
+                override fun onReceive(ctx: Context, intent: Intent) {
+                    // HyperOS PhoneStateMonitorController resets force_fsg_nav_bar on default Home changes.
+                    triggerRecoverySweep(appContext, scope)
                 }
             }
 
@@ -284,6 +351,16 @@ object NavBarGuard {
                 cr.registerContentObserver(Settings.Global.getUriFor(KEY_GESTURE_V3), false, observer)
                 cr.registerContentObserver(Settings.Secure.getUriFor(KEY_NAV_MODE), false, observer)
                 settingsObserver = observer
+
+                val filter = IntentFilter(ACTION_PREFERRED_ACTIVITY_CHANGED)
+                ContextCompat.registerReceiver(
+                    appContext,
+                    homeReceiver,
+                    filter,
+                    ContextCompat.RECEIVER_NOT_EXPORTED
+                )
+                preferredHomeReceiver = homeReceiver
+
                 activeScope = scope
                 observerRegistered = true
             }
@@ -303,7 +380,12 @@ object NavBarGuard {
         if (observerRegistered && obs != null) {
             runCatching { context.applicationContext.contentResolver.unregisterContentObserver(obs) }
         }
+        val rec = preferredHomeReceiver
+        if (rec != null) {
+            runCatching { context.applicationContext.unregisterReceiver(rec) }
+        }
         settingsObserver = null
+        preferredHomeReceiver = null
         activeScope = null
         observerRegistered = false
     }

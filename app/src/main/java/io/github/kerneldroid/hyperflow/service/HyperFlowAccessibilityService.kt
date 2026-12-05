@@ -1,6 +1,7 @@
 package io.github.kerneldroid.hyperflow.service
 
 import android.accessibilityservice.AccessibilityService
+import android.app.ActivityManager
 import android.app.KeyguardManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
@@ -10,11 +11,14 @@ import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.content.res.Configuration
 import android.graphics.Rect
+import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
+import android.provider.Settings
+import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -87,6 +91,9 @@ class HyperFlowAccessibilityService : AccessibilityService() {
     private var lastOrientation: Int = Configuration.ORIENTATION_UNDEFINED
     private var lastScreenWidthDp: Int = 0
     private var lastScreenHeightDp: Int = 0
+    private var lastDisplayRotation: Int = -1
+    private var allHomePackages: Set<String> = emptySet()
+    private var displayListener: DisplayManager.DisplayListener? = null
     private var foregroundActive = false
     private var pendingRedirectRunnable: Runnable? = null
     private var lastRedirectTimeMs = 0L
@@ -113,9 +120,10 @@ class HyperFlowAccessibilityService : AccessibilityService() {
                 val current = config
                 if (!current.enabled || current.bypassMode != BypassMode.EDGE_GESTURES) return@Runnable
                 if (!::overlayManager.isInitialized) return@Runnable
+                val eff = effectiveConfigForCurrentLauncher(current)
                 val unlocked = isDeviceAwakeAndUnlocked()
                 if (unlocked && !overlayManager.hasAttachedOverlays()) {
-                    syncOverlay(current, active = true, forceRebuild = true)
+                    syncOverlay(eff, active = true, forceRebuild = true)
                 } else if (!unlocked && overlayManager.hasAttachedOverlays()) {
                     overlayManager.detachAll()
                     lastOverlaySignature = null
@@ -130,6 +138,8 @@ class HyperFlowAccessibilityService : AccessibilityService() {
         override fun onReceive(context: Context, intent: Intent) {
             val action = intent.action ?: return
             val current = config
+            val eff = effectiveConfigForCurrentLauncher(current)
+            val stockCompanion = isStockCompanionMode(current)
             when (action) {
                 Intent.ACTION_SCREEN_OFF -> {
                     cancelPostUnlockChecks()
@@ -142,43 +152,44 @@ class HyperFlowAccessibilityService : AccessibilityService() {
                 Intent.ACTION_SCREEN_ON -> {
                     val unlocked = isDeviceAwakeAndUnlocked()
                     if (::overlayManager.isInitialized) {
-                        val edgeActive = current.enabled &&
-                            current.bypassMode == BypassMode.EDGE_GESTURES &&
+                        val edgeActive = eff.enabled &&
+                            eff.bypassMode == BypassMode.EDGE_GESTURES &&
                             unlocked
-                        syncOverlay(current, edgeActive, forceRebuild = edgeActive && !overlayManager.hasAttachedOverlays())
+                        syncOverlay(eff, edgeActive, forceRebuild = edgeActive && !overlayManager.hasAttachedOverlays())
                     }
-                    if (unlocked && current.enabled &&
-                        current.bypassMode == BypassMode.EDGE_GESTURES &&
-                        current.navGuardAutoRecover
+                    if (unlocked && eff.enabled &&
+                        !stockCompanion &&
+                        eff.bypassMode == BypassMode.EDGE_GESTURES &&
+                        eff.navGuardAutoRecover
                     ) {
                         serviceScope.launch(Dispatchers.IO) {
                             NavBarGuard.applyFullScreenGestures(
                                 applicationContext,
-                                current.navHideStrategy,
-                                current.effectiveHideSystemGestureLine
+                                eff.navHideStrategy,
+                                eff.effectiveHideSystemGestureLine
                             )
                         }
                     }
                 }
                 Intent.ACTION_USER_PRESENT -> {
-                    if (!current.enabled) return
-                    when (current.bypassMode) {
+                    if (!eff.enabled) return
+                    when (eff.bypassMode) {
                         BypassMode.NATIVE_BRIDGE -> {
-                            if (current.redirectOnUnlock && current.targetLauncherPackage.isNotBlank()) {
-                                scheduleHomeRedirect(current.targetLauncherPackage, delayMs = 80L)
+                            if (!stockCompanion && eff.redirectOnUnlock && eff.targetLauncherPackage.isNotBlank()) {
+                                scheduleHomeRedirect(eff.targetLauncherPackage, delayMs = 80L)
                             }
                         }
                         BypassMode.EDGE_GESTURES -> {
                             if (::overlayManager.isInitialized && isDeviceAwakeAndUnlocked()) {
-                                syncOverlay(current, active = true, forceRebuild = true)
+                                syncOverlay(eff, active = true, forceRebuild = true)
                                 schedulePostUnlockSelfHeal()
                             }
-                            if (current.navGuardAutoRecover) {
+                            if (!stockCompanion && eff.navGuardAutoRecover) {
                                 serviceScope.launch(Dispatchers.IO) {
                                     NavBarGuard.applyFullScreenGestures(
                                         applicationContext,
-                                        current.navHideStrategy,
-                                        current.effectiveHideSystemGestureLine
+                                        eff.navHideStrategy,
+                                        eff.effectiveHideSystemGestureLine
                                     )
                                 }
                             }
@@ -198,6 +209,7 @@ class HyperFlowAccessibilityService : AccessibilityService() {
         lastOrientation = resources.configuration.orientation
         lastScreenWidthDp = resources.configuration.screenWidthDp
         lastScreenHeightDp = resources.configuration.screenHeightDp
+        allHomePackages = HyperOsDiagnostics.getAllInstalledHomePackages(applicationContext)
         recentAppTracker = RecentAppTracker(selfPackage = packageName)
         iconBoundsTracker = IconBoundsTracker(selfPackage = packageName)
         launcherIconIndexer = LauncherIconIndexer(service = this, scope = serviceScope)
@@ -206,13 +218,16 @@ class HyperFlowAccessibilityService : AccessibilityService() {
             service = this,
             serviceScope = serviceScope,
             onDirectionalAppSwitch = ::handleDirectionalAppSwitch,
-            onHomeGesture = ::handleHomeGesture
+            onHomeGesture = ::handleHomeGesture,
+            onRecentsGesture = ::handleRecentsGesture
         )
         HyperFlowSafetyGuard.registerEmergencyDetach {
             if (::overlayManager.isInitialized) {
                 runCatching { overlayManager.detachAll() }
             }
         }
+        registerDisplayRotationListener()
+        HyperFlowTileService.requestTileRefresh(applicationContext)
 
         runCatching {
             val filter = IntentFilter().apply {
@@ -224,7 +239,7 @@ class HyperFlowAccessibilityService : AccessibilityService() {
                 this,
                 screenReceiver,
                 filter,
-                ContextCompat.RECEIVER_EXPORTED
+                ContextCompat.RECEIVER_NOT_EXPORTED
             )
         }
 
@@ -235,6 +250,58 @@ class HyperFlowAccessibilityService : AccessibilityService() {
                 applyModeState(updated)
             }
         }
+    }
+
+    private fun registerDisplayRotationListener() {
+        val dm = getSystemService(DisplayManager::class.java) ?: return
+        lastDisplayRotation = dm.getDisplay(Display.DEFAULT_DISPLAY)?.rotation ?: -1
+        val listener = object : DisplayManager.DisplayListener {
+            override fun onDisplayAdded(displayId: Int) = Unit
+            override fun onDisplayRemoved(displayId: Int) = Unit
+            override fun onDisplayChanged(displayId: Int) {
+                if (displayId != Display.DEFAULT_DISPLAY) return
+                val rot = dm.getDisplay(Display.DEFAULT_DISPLAY)?.rotation ?: return
+                if (rot != lastDisplayRotation) {
+                    lastDisplayRotation = rot
+                    if (::overlayManager.isInitialized) {
+                        val eff = effectiveConfigForCurrentLauncher(config)
+                        val edgeActive = eff.enabled &&
+                            eff.bypassMode == BypassMode.EDGE_GESTURES &&
+                            isDeviceAwakeAndUnlocked()
+                        syncOverlay(eff, active = edgeActive, forceRebuild = true)
+                    }
+                }
+            }
+        }
+        displayListener = listener
+        dm.registerDisplayListener(listener, mainHandler)
+    }
+
+    private fun handleRecentsGesture() {
+        val am = getSystemService(ActivityManager::class.java)
+        val pinned = am?.lockTaskModeState == ActivityManager.LOCK_TASK_MODE_PINNED
+        if (pinned) {
+            val exitLocked = runCatching {
+                Settings.Secure.getInt(contentResolver, "lock_to_app_exit_locked", 0)
+            }.getOrDefault(0) == 1
+            if (!exitLocked && ShizukuNavController.getStatus() == ShizukuStatus.AUTHORIZED) {
+                serviceScope.launch(Dispatchers.IO) {
+                    val unpinned = ShizukuNavController.stopLockTaskMode(applicationContext)
+                    if (!unpinned) {
+                        mainHandler.post {
+                            if (::overlayManager.isInitialized) {
+                                overlayManager.temporarilyDisableBottomTouchForUnpin(4000L)
+                            }
+                        }
+                    }
+                }
+            } else if (::overlayManager.isInitialized) {
+                // Temporarily yield bottom touch so the user can perform the system unpin gesture.
+                overlayManager.temporarilyDisableBottomTouchForUnpin(4000L)
+            }
+            return
+        }
+        performGlobalAction(GLOBAL_ACTION_RECENTS)
     }
 
     private fun handleHomeGesture(releaseX: Float, releaseY: Float): Boolean {
@@ -302,6 +369,13 @@ class HyperFlowAccessibilityService : AccessibilityService() {
             )
             if (!ok) {
                 homeTransitionInFlight.set(false)
+                val err = ShizukuNavController.getLastRemoteTransitionError(applicationContext)
+                if (err.isNotBlank()) {
+                    HyperFlowSafetyGuard.recordRemoteTransitionFailure(applicationContext, err)
+                    if (!ShizukuNavController.supportsRemoteTransitions(applicationContext)) {
+                        (application as? HyperFlowApp)?.preferences?.setShellAnimationsEnabled(false)
+                    }
+                }
                 mainHandler.post {
                     performGlobalAction(GLOBAL_ACTION_HOME)
                 }
@@ -360,7 +434,9 @@ class HyperFlowAccessibilityService : AccessibilityService() {
             if (started) return true
         }
 
-        if (ShizukuNavController.getStatus() == ShizukuStatus.AUTHORIZED) {
+        if (ShizukuNavController.getStatus() == ShizukuStatus.AUTHORIZED &&
+            isSafePackageName(targetPkg)
+        ) {
             serviceScope.launch(Dispatchers.IO) {
                 ShizukuNavController.runShellExitCode(
                     applicationContext,
@@ -583,9 +659,7 @@ class HyperFlowAccessibilityService : AccessibilityService() {
             return
         }
 
-        if (event.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED ||
-            event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
-        ) {
+        if (event.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED) {
             if (current.bypassMode == BypassMode.EDGE_GESTURES &&
                 current.shellAnimationsEnabled &&
                 current.animIconReturnEnabled &&
@@ -605,6 +679,7 @@ class HyperFlowAccessibilityService : AccessibilityService() {
         if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
 
         if (current.bypassMode == BypassMode.EDGE_GESTURES) {
+            val eff = effectiveConfigForCurrentLauncher(current)
             // Self-healing lock-state guard: keep overlays strictly off on keyguard/sleep,
             // and automatically revive them on the very first window event after unlock.
             if (::overlayManager.isInitialized) {
@@ -616,17 +691,30 @@ class HyperFlowAccessibilityService : AccessibilityService() {
                     }
                     return
                 } else if (!overlayManager.hasAttachedOverlays()) {
-                    syncOverlay(current, active = true, forceRebuild = true)
+                    syncOverlay(eff, active = true, forceRebuild = true)
                 }
             }
 
             val nowMs = SystemClock.elapsedRealtime()
-            if (current.edgeQuickSwitch && ::recentAppTracker.isInitialized) {
+            if (eff.edgeQuickSwitch && ::recentAppTracker.isInitialized) {
                 recentAppTracker.recordForegroundPackage(
                     packageName = pkg,
-                    targetLauncherPackage = current.targetLauncherPackage,
-                    nowMs = nowMs
+                    targetLauncherPackage = eff.targetLauncherPackage,
+                    nowMs = nowMs,
+                    excludedLaunchers = allHomePackages
                 )
+                if (ShizukuNavController.getStatus() == ShizukuStatus.AUTHORIZED) {
+                    serviceScope.launch(Dispatchers.IO) {
+                        val visible = ShizukuNavController.getVisibleRecentPackages(applicationContext, 10)
+                        if (visible.isNotEmpty()) {
+                            recentAppTracker.syncFromVisibleTasks(
+                                visiblePackages = visible,
+                                targetLauncherPackage = eff.targetLauncherPackage,
+                                excludedLaunchers = allHomePackages
+                            )
+                        }
+                    }
+                }
             }
             if (::iconBoundsTracker.isInitialized) {
                 iconBoundsTracker.onForegroundPackageChanged(
@@ -714,10 +802,11 @@ class HyperFlowAccessibilityService : AccessibilityService() {
         lastScreenHeightDp = newConfig.screenHeightDp
 
         if (::overlayManager.isInitialized) {
-            val edgeActive = config.enabled &&
-                config.bypassMode == BypassMode.EDGE_GESTURES &&
+            val eff = effectiveConfigForCurrentLauncher(config)
+            val edgeActive = eff.enabled &&
+                eff.bypassMode == BypassMode.EDGE_GESTURES &&
                 isDeviceAwakeAndUnlocked()
-            syncOverlay(config, active = edgeActive, forceRebuild = true)
+            syncOverlay(eff, active = edgeActive, forceRebuild = true)
         }
     }
 
@@ -743,8 +832,13 @@ class HyperFlowAccessibilityService : AccessibilityService() {
             cfg.navHideStrategy == NavHideStrategy.HYPEROS_FSG_ZERO_INSET
         ) {
             // If service is being torn down without ability to self-restore, restore system nav
-            // so the user is never stranded without Back/Home.
-            HyperFlowSafetyGuard.restoreSystemNavigationSync(applicationContext)
+            // (try synchronous WRITE_SECURE_SETTINGS first, then Shizuku fallback).
+            val restored = HyperFlowSafetyGuard.restoreSystemNavigationSync(applicationContext)
+            if (!restored && ShizukuNavController.getStatus() == ShizukuStatus.AUTHORIZED) {
+                (application as? HyperFlowApp)?.appScope?.launch {
+                    NavBarGuard.restoreThreeButtonBar(applicationContext)
+                }
+            }
         }
         return super.onUnbind(intent)
     }
@@ -755,6 +849,10 @@ class HyperFlowAccessibilityService : AccessibilityService() {
             activeInstanceRef = null
         }
         HyperFlowSafetyGuard.registerEmergencyDetach(null)
+        displayListener?.let { listener ->
+            runCatching { getSystemService(DisplayManager::class.java)?.unregisterDisplayListener(listener) }
+        }
+        displayListener = null
         updateForegroundKeepAlive(false)
         cancelPendingRedirect()
         cancelPostUnlockChecks()
@@ -773,12 +871,18 @@ class HyperFlowAccessibilityService : AccessibilityService() {
             launcherIconIndexer.clear()
         }
         NavBarGuard.stopWatchdogGuard(applicationContext)
+        HyperFlowTileService.requestTileRefresh(applicationContext)
         serviceScope.cancel()
         super.onDestroy()
     }
 
     companion object {
         private const val NOTIF_ID_KEEPALIVE = 1002
+        private val SAFE_PACKAGE_REGEX = Regex("^[A-Za-z0-9_.]+$")
+
+        internal fun isSafePackageName(pkg: String?): Boolean {
+            return !pkg.isNullOrBlank() && SAFE_PACKAGE_REGEX.matches(pkg)
+        }
 
         @Volatile
         var isRunning: Boolean = false

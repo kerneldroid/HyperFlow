@@ -20,7 +20,7 @@ enum class ShizukuStatus {
 
 object ShizukuNavController {
     const val REQUEST_CODE_SHIZUKU = 9031
-    private const val USER_SERVICE_PROTOCOL_VERSION = 1306
+    private const val USER_SERVICE_PROTOCOL_VERSION = 1307
 
     private val bindMutex = Mutex()
 
@@ -163,9 +163,44 @@ object ShizukuNavController {
     suspend fun supportsRemoteTransitions(context: Context): Boolean {
         val service = getOrBindService(context) ?: return false
         return try {
-            service.supportsRemoteTransitions()
+            val ok = service.supportsRemoteTransitions()
+            if (!ok) {
+                val reason = runCatching { service.lastRemoteTransitionError }.getOrDefault("")
+                if (reason.isNotBlank()) {
+                    io.github.kerneldroid.hyperflow.system.HyperFlowSafetyGuard
+                        .recordRemoteTransitionFailure(context, reason)
+                }
+            }
+            ok
         } catch (_: Throwable) {
             shellService = null
+            false
+        }
+    }
+
+    suspend fun getLastRemoteTransitionError(context: Context): String {
+        val service = getOrBindService(context) ?: return ""
+        return try {
+            service.lastRemoteTransitionError.orEmpty()
+        } catch (_: Throwable) {
+            ""
+        }
+    }
+
+    suspend fun getVisibleRecentPackages(context: Context, maxCount: Int = 10): List<String> {
+        val service = getOrBindService(context) ?: return emptyList()
+        return try {
+            service.getVisibleRecentPackages(maxCount).orEmpty()
+        } catch (_: Throwable) {
+            emptyList()
+        }
+    }
+
+    suspend fun stopLockTaskMode(context: Context): Boolean {
+        val service = getOrBindService(context) ?: return false
+        return try {
+            service.stopLockTaskMode()
+        } catch (_: Throwable) {
             false
         }
     }

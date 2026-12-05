@@ -1,6 +1,7 @@
 package io.github.kerneldroid.hyperflow.service
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
@@ -10,10 +11,12 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.graphics.RectF
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
@@ -47,7 +50,10 @@ class EdgeGestureOverlayManager(
     private val service: AccessibilityService,
     private val serviceScope: CoroutineScope,
     private val onDirectionalAppSwitch: (RecentAppTracker.SwitchDirection) -> Boolean = { false },
-    private val onHomeGesture: (Float, Float) -> Boolean = { _, _ -> false }
+    private val onHomeGesture: (Float, Float) -> Boolean = { _, _ -> false },
+    private val onRecentsGesture: () -> Unit = {
+        service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS)
+    }
 ) {
     private val windowManager = service.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -58,7 +64,10 @@ class EdgeGestureOverlayManager(
     private var visualOverlay: GestureVisualOverlayView? = null
 
     private var currentConfig: HyperFlowConfig = HyperFlowConfig()
-    private var lastLandscapeBottomSwipeMs = 0L
+    private var lastLandscapeBottomSwipeUptimeMs = 0L
+    private var passthroughInFlight = false
+    private var passthroughRestoreRunnable: Runnable? = null
+    private var unpinRestoreRunnable: Runnable? = null
 
     fun updateRuntimeConfig(config: HyperFlowConfig) {
         currentConfig = config
@@ -144,6 +153,9 @@ class EdgeGestureOverlayManager(
             runCatching {
                 windowManager.addView(view, lp)
                 leftView = view
+                if (config.navHideStrategy == NavHideStrategy.AOSP_GESTURAL_INSET) {
+                    applySystemGestureExclusion(view, edgeWidthPx, sideStripHeight)
+                }
             }
         }
 
@@ -158,6 +170,9 @@ class EdgeGestureOverlayManager(
             runCatching {
                 windowManager.addView(view, lp)
                 rightView = view
+                if (config.navHideStrategy == NavHideStrategy.AOSP_GESTURAL_INSET) {
+                    applySystemGestureExclusion(view, edgeWidthPx, sideStripHeight)
+                }
             }
         }
 
@@ -223,11 +238,107 @@ class EdgeGestureOverlayManager(
         }
     }
 
+    private fun applySystemGestureExclusion(view: View, widthPx: Int, heightPx: Int) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            // Exclude up to Android's 200dp limit per edge so system AOSP back does not
+            // collide with HyperFlow's side strips in AOSP_GESTURAL_INSET mode.
+            val maxExclusionPx = (200f * service.resources.displayMetrics.density).toInt()
+            val top = ((heightPx - maxExclusionPx) / 2).coerceAtLeast(0)
+            val bottom = (top + maxExclusionPx).coerceAtMost(heightPx)
+            view.systemGestureExclusionRects = listOf(Rect(0, top, widthPx, bottom))
+        }
+    }
+
+    private fun setTouchStripsTouchable(touchable: Boolean) {
+        listOfNotNull(leftView, rightView, bottomView).forEach { view ->
+            if (!view.isAttachedToWindow) return@forEach
+            val lp = view.layoutParams as? WindowManager.LayoutParams ?: return@forEach
+            val nextFlags = if (touchable) {
+                lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+            } else {
+                lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            }
+            if (lp.flags != nextFlags) {
+                lp.flags = nextFlags
+                runCatching { windowManager.updateViewLayout(view, lp) }
+            }
+        }
+    }
+
+    /**
+     * Clean-room Touch Passthrough: when an edge tap does not trigger a gesture, briefly make
+     * strips non-touchable, dispatch a single synthetic tap via AccessibilityService.dispatchGesture,
+     * and restore touchability immediately (guarded by a hard 600ms watchdog).
+     */
+    private fun replayUnusedTap(rawX: Float, rawY: Float) {
+        if (!currentConfig.edgeTouchPassthrough || passthroughInFlight) return
+        if (rawX < 0f || rawY < 0f) return
+        passthroughInFlight = true
+        setTouchStripsTouchable(false)
+
+        val restore = Runnable {
+            passthroughRestoreRunnable = null
+            passthroughInFlight = false
+            setTouchStripsTouchable(true)
+        }
+        passthroughRestoreRunnable = restore
+        mainHandler.postDelayed(restore, 600L)
+
+        mainHandler.postDelayed({
+            val path = Path().apply { moveTo(rawX, rawY) }
+            val stroke = GestureDescription.StrokeDescription(path, 0L, 28L)
+            val gesture = GestureDescription.Builder().addStroke(stroke).build()
+            val dispatched = runCatching {
+                service.dispatchGesture(
+                    gesture,
+                    object : AccessibilityService.GestureResultCallback() {
+                        override fun onCompleted(gestureDescription: GestureDescription?) {
+                            mainHandler.removeCallbacks(restore)
+                            restore.run()
+                        }
+
+                        override fun onCancelled(gestureDescription: GestureDescription?) {
+                            mainHandler.removeCallbacks(restore)
+                            restore.run()
+                        }
+                    },
+                    mainHandler
+                )
+            }.getOrDefault(false)
+            if (!dispatched) {
+                mainHandler.removeCallbacks(restore)
+                restore.run()
+            }
+        }, 18L)
+    }
+
+    fun temporarilyDisableBottomTouchForUnpin(durationMs: Long = 4000L) {
+        val bv = bottomView ?: return
+        if (!bv.isAttachedToWindow) return
+        val lp = bv.layoutParams as? WindowManager.LayoutParams ?: return
+        unpinRestoreRunnable?.let { mainHandler.removeCallbacks(it) }
+        lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        runCatching { windowManager.updateViewLayout(bv, lp) }
+        val restore = Runnable {
+            unpinRestoreRunnable = null
+            val currentBv = bottomView ?: return@Runnable
+            if (!currentBv.isAttachedToWindow) return@Runnable
+            val curLp = currentBv.layoutParams as? WindowManager.LayoutParams ?: return@Runnable
+            curLp.flags = curLp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+            runCatching { windowManager.updateViewLayout(currentBv, curLp) }
+        }
+        unpinRestoreRunnable = restore
+        mainHandler.postDelayed(restore, durationMs)
+    }
+
     private fun applyCutoutMode(lp: WindowManager.LayoutParams) {
-        lp.layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            lp.layoutInDisplayCutoutMode =
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            lp.fitInsetsTypes = 0
         } else {
-            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            lp.layoutInDisplayCutoutMode =
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
         }
     }
 
@@ -367,8 +478,6 @@ class EdgeGestureOverlayManager(
                     armed = false
                     sideHoldAction = SideHoldAction.NONE
                     recycleTracker()
-                    recycleTracker()
-                    recycleTracker()
                     velocityTracker = VelocityTracker.obtain().apply { addMovement(event) }
                     return true
                 }
@@ -462,8 +571,7 @@ class EdgeGestureOverlayManager(
                     if (intent == SideGestureIntent.ACTIVE) {
                         when (sideHoldAction) {
                             SideHoldAction.CIRCLE_TO_SEARCH -> triggerCircleToSearch()
-                            SideHoldAction.RECENTS ->
-                                service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS)
+                            SideHoldAction.RECENTS -> onRecentsGesture()
                             SideHoldAction.NONE -> {
                                 val shouldBack = GestureTouchClassifier.shouldCommitSideBack(
                                     armed = armed,
@@ -480,6 +588,11 @@ class EdgeGestureOverlayManager(
                                     service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
                                 }
                             }
+                        }
+                    } else if (intent == SideGestureIntent.PENDING) {
+                        val totalMove = max(abs(dx), dy)
+                        if (totalMove < touchSlopPx * 1.3f && durationMs < 280L) {
+                            replayUnusedTap(startX, startY)
                         }
                     }
 
@@ -548,7 +661,7 @@ class EdgeGestureOverlayManager(
                 recentsTriggered = true
                 visualOverlay?.setBottomRecentsArmed(true)
                 performLongHaptic(this)
-                service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS)
+                onRecentsGesture()
             }
         }
 
@@ -603,7 +716,7 @@ class EdgeGestureOverlayManager(
                     recycleTracker()
                     velocityTracker = VelocityTracker.obtain().apply { addMovement(event) }
 
-                    val inCenterBand = startX in (screenWidth * 0.24f)..(screenWidth * 0.76f)
+                    val inCenterBand = startX in (screenWidth * 0.30f)..(screenWidth * 0.70f)
                     if (inCenterBand &&
                         currentConfig.circleToSearchEnabled &&
                         currentConfig.circleToSearchBinding == CircleToSearchBinding.BOTTOM_HOLD
@@ -628,7 +741,7 @@ class EdgeGestureOverlayManager(
                     val dx = event.rawX - startX
                     val dxAbs = abs(dx)
 
-                    if (dyUp > touchSlopPx || dxAbs > touchSlopPx) {
+                    if (dyUp > touchSlopPx || dyUp < -touchSlopPx * 0.5f || dxAbs > touchSlopPx) {
                         mainHandler.removeCallbacks(ctsHoldRunnable)
                     }
 
@@ -651,6 +764,16 @@ class EdgeGestureOverlayManager(
                         } else {
                             return true
                         }
+                    }
+
+                    // Allow correcting an accidental initial horizontal drift into vertical Home
+                    // before the horizontal switch has armed.
+                    if (intent == BottomGestureIntent.HORIZONTAL_SWITCH &&
+                        !horizontalArmed &&
+                        dyUp >= thresholdPx * 0.9f &&
+                        dyUp > dxAbs * 1.35f
+                    ) {
+                        intent = BottomGestureIntent.VERTICAL_NAV
                     }
 
                     when (intent) {
@@ -757,6 +880,17 @@ class EdgeGestureOverlayManager(
                             val committed = (wasHorizontalArmed && dxAbs >= thresholdPx * 0.62f) ||
                                 (abs(vx) >= fastSwitchVelocityPx && dxAbs >= thresholdPx * 0.45f)
                             if (committed && currentConfig.edgeQuickSwitch) {
+                                val isLandscape = resources.configuration.orientation ==
+                                    Configuration.ORIENTATION_LANDSCAPE
+                                if (isLandscape && currentConfig.edgeLandscapeGuard) {
+                                    val now = SystemClock.uptimeMillis()
+                                    if (now - lastLandscapeBottomSwipeUptimeMs > 2000L) {
+                                        lastLandscapeBottomSwipeUptimeMs = now
+                                        performHaptic(this)
+                                        visualOverlay?.pulseBottomAccent()
+                                        return true
+                                    }
+                                }
                                 val direction = if (dx > 0f) {
                                     RecentAppTracker.SwitchDirection.OLDER
                                 } else {
@@ -780,22 +914,18 @@ class EdgeGestureOverlayManager(
                                 val isLandscape = resources.configuration.orientation ==
                                     Configuration.ORIENTATION_LANDSCAPE
                                 if (isLandscape && currentConfig.edgeLandscapeGuard) {
-                                    val now = System.currentTimeMillis()
-                                    if (now - lastLandscapeBottomSwipeMs > 2000L) {
-                                        lastLandscapeBottomSwipeMs = now
+                                    val now = SystemClock.uptimeMillis()
+                                    if (now - lastLandscapeBottomSwipeUptimeMs > 2000L) {
+                                        lastLandscapeBottomSwipeUptimeMs = now
                                         performHaptic(this)
-                                        Toast.makeText(
-                                            context,
-                                            R.string.landscape_swipe_again_hint,
-                                            Toast.LENGTH_SHORT
-                                        ).show()
+                                        visualOverlay?.pulseBottomAccent()
                                         return true
                                     }
                                 }
 
-                                if (dyUp >= thresholdPx * 1.65f && -vy < fastHomeVelocityPx * 0.85f) {
+                                if (dyUp >= thresholdPx * 1.95f && abs(vy) < fastHomeVelocityPx * 0.45f) {
                                     performLongHaptic(this)
-                                    service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS)
+                                    onRecentsGesture()
                                 } else {
                                     performHaptic(this)
                                     val handled = onHomeGesture(event.rawX, event.rawY)
@@ -803,6 +933,13 @@ class EdgeGestureOverlayManager(
                                         service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
                                     }
                                 }
+                            }
+                        }
+                        BottomGestureIntent.PENDING -> {
+                            // Unused short tap on the bottom strip -> replay transparently to underlying app.
+                            val totalMove = max(abs(dx), abs(dyUp))
+                            if (totalMove < touchSlopPx * 1.3f && (event.eventTime - event.downTime) < 280L) {
+                                replayUnusedTap(startX, startY)
                             }
                         }
                         else -> Unit

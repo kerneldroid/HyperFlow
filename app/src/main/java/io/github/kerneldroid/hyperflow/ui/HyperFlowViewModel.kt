@@ -270,6 +270,31 @@ class HyperFlowViewModel(application: Application) : AndroidViewModel(applicatio
     fun setAnimDurationMs(ms: Int) = viewModelScope.launch { prefs.setAnimDurationMs(ms) }
     fun setAnimCornerRadiusDp(dp: Int) = viewModelScope.launch { prefs.setAnimCornerRadiusDp(dp) }
     fun setAutoAdaptStockLauncher(v: Boolean) = viewModelScope.launch { prefs.setAutoAdaptStockLauncher(v) }
+    fun setEdgeTouchPassthrough(v: Boolean) = viewModelScope.launch { prefs.setEdgeTouchPassthrough(v) }
+    fun setTileBankingMode(v: Boolean) = viewModelScope.launch { prefs.setTileBankingMode(v) }
+
+    fun cleanUninstallPrep() {
+        viewModelScope.launch(Dispatchers.IO) {
+            prefs.setEnabled(false)
+            prefs.setKeyboardGapFixEnabled(false)
+            prefs.setShellAnimationsEnabled(false)
+            val res = NavBarGuard.cleanUninstallReset(app, resetAnimationScales = true)
+            _lastNavMessage.value = res to true
+            _systemAnimScales.value = AnimationScaleController.readScales(app)
+            _snapshot.value = HyperOsDiagnostics.readSnapshot(app)
+            _safetyStatus.value = HyperFlowSafetyGuard.readSnapshot(app)
+        }
+    }
+
+    fun buildDiagnosticReport(): String {
+        return HyperOsDiagnostics.buildDiagnosticReportMarkdown(
+            context = app,
+            config = config.value,
+            snapshot = snapshot.value,
+            safety = safetyStatus.value,
+            remoteTransitionsReady = remoteTransitionsReady.value
+        )
+    }
 
     fun resetSafeMode() {
         viewModelScope.launch(Dispatchers.IO) {

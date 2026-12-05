@@ -33,7 +33,7 @@ HyperFlow follows **Semantic Versioning (`MAJOR.MINOR.PATCH`)** in `app/build.gr
 
 ## 5. Architecture & Android 14–17 Lifecycle Rules
 - **No Root**: Root/Magisk/LSPosed must never be required. Optional privileged shell operations use `Nightzuku` or `Shizuku` through `INavShellService` (`NavShellUserService`), displaying only the single detected backend name (`Nightzuku` or `Shizuku`, never combined slashes).
-- **Minimal Permissions**: Never request `QUERY_ALL_PACKAGES`; declare explicit `<queries>` entries in `AndroidManifest.xml`. Keep `canRetrieveWindowContent="false"` in `accessibility_service_config.xml`.
+- **Minimal Permissions**: Never request `QUERY_ALL_PACKAGES`; declare explicit `<queries>` entries in `AndroidManifest.xml`. `canRetrieveWindowContent="true"` is strictly scoped to indexing launcher icon bounds (never reading passwords or non-launcher app content), and `canPerformGestures="true"` is strictly scoped to edge touch passthrough (`dispatchGesture`).
 - **Safe Receivers & Direct Boot**: Register dynamic system `BroadcastReceiver`s with `ContextCompat.RECEIVER_NOT_EXPORTED`. Never access credential-encrypted (`CE`) DataStore before user unlock (`BOOT_COMPLETED` only, no `directBootAware` CE reads).
 - **Concurrency & Timeouts**:
   - Serialize Binder `UserService` binding with a `Mutex` and clean up deferreds on timeout.

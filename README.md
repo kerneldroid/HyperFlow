@@ -48,6 +48,10 @@ cd HyperFlow
 
 Release builds in GitHub Actions are signed from repository secrets and published with Sigstore build provenance attestations (`hyperflow-provenance.sigstore.json`) and `SHA256SUMS.txt`.
 
+## Acknowledgments
+
+Clean-room Apache-2.0 implementation. Thanks to [HyperGesture](https://github.com/h3nc4/HyperGesture) and its contributors for community research on HyperOS navigation behavior and UX ideas (touch passthrough, Quick Settings banking-mode toggle, and screen-pinning handling). No GPL code is used or adapted.
+
 ## License
 
 Licensed under the [Apache License 2.0](LICENSE).

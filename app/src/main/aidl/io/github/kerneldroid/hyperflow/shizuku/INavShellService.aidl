@@ -22,4 +22,7 @@ interface INavShellService {
         float cornerRadiusPx,
         int styleId
     ) = 5;
+    String getLastRemoteTransitionError() = 6;
+    List<String> getVisibleRecentPackages(int maxCount) = 7;
+    boolean stopLockTaskMode() = 8;
 }

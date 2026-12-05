@@ -255,4 +255,22 @@
     <string name="safety_emergency_restore">立即恢复系统导航</string>
     <string name="safety_last_error">最近记录的异常</string>
 
+
+    <!-- 审计优化与 Clean-room 功能 -->
+    <string name="edge_passthrough_title">边缘点击穿透</string>
+    <string name="edge_passthrough_summary">将边缘手势区域内的短按透传给底层应用</string>
+    <string name="tile_banking_mode_title">快捷开关银行模式</string>
+    <string name="tile_banking_mode_summary">通过通知栏磁贴暂停 HyperFlow 时完全关闭无障碍服务</string>
+    <string name="nav_open_hyperos_settings_title">系统导航方式设置</string>
+    <string name="nav_open_hyperos_settings_summary">直接打开 HyperOS / Android 系统导航方式页面</string>
+    <string name="safety_clean_uninstall">卸载前完整重置（恢复全部系统默认设置）</string>
+    <string name="diag_copy_report">复制诊断报告（Markdown）</string>
+    <string name="diag_report_copied">诊断报告已复制到剪贴板</string>
+    <string name="diag_a11y_state">无障碍服务状态</string>
+    <string name="diag_a11y_running">运行中（进程存活）</string>
+    <string name="diag_a11y_bound">已绑定（初始化中）</string>
+    <string name="diag_a11y_dead">已被系统停止（需重启）</string>
+    <string name="diag_a11y_disabled">已关闭</string>
+    <string name="about_clean_room_credits">Apache-2.0 纯净实现。感谢 HyperGesture 及社区对 HyperOS 导航机制的研究与 UX 思路（点击穿透、磁贴银行模式、屏幕固定兼容）。未包含或改编任何 GPL 代码。</string>
+
 </resources>

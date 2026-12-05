@@ -255,4 +255,22 @@
     <string name="safety_emergency_restore">Restore system navigation now</string>
     <string name="safety_last_error">Last recorded fault</string>
 
+
+    <!-- Audit Polish & Clean-Room Features -->
+    <string name="edge_passthrough_title">Edge touch passthrough</string>
+    <string name="edge_passthrough_summary">Forward short taps inside edge strips to underlying apps via Accessibility gesture replay</string>
+    <string name="tile_banking_mode_title">Banking mode on Quick Settings tile</string>
+    <string name="tile_banking_mode_summary">Pause Accessibility service completely when toggling HyperFlow off from Quick Settings</string>
+    <string name="nav_open_hyperos_settings_title">System navigation settings</string>
+    <string name="nav_open_hyperos_settings_summary">Open HyperOS / Android navigation bar type settings directly</string>
+    <string name="safety_clean_uninstall">Clean uninstall reset (restore all system defaults)</string>
+    <string name="diag_copy_report">Copy diagnostic report (Markdown)</string>
+    <string name="diag_report_copied">Diagnostic report copied to clipboard</string>
+    <string name="diag_a11y_state">Accessibility state</string>
+    <string name="diag_a11y_running">Running (live)</string>
+    <string name="diag_a11y_bound">Bound (initializing)</string>
+    <string name="diag_a11y_dead">Stopped by system (restart needed)</string>
+    <string name="diag_a11y_disabled">Disabled</string>
+    <string name="about_clean_room_credits">Clean-room Apache-2.0 implementation. Thanks to HyperGesture and the community for HyperOS navigation research and UX ideas (touch passthrough, banking tile toggle, screen-pinning handling). No GPL code is used or adapted.</string>
+
 </resources>

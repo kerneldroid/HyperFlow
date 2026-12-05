@@ -75,6 +75,7 @@ import io.github.kerneldroid.hyperflow.data.HyperFlowConfig
 import io.github.kerneldroid.hyperflow.data.NavHideStrategy
 import io.github.kerneldroid.hyperflow.data.WindowAnimStyle
 import io.github.kerneldroid.hyperflow.shizuku.ShizukuStatus
+import io.github.kerneldroid.hyperflow.system.AccessibilityServiceState
 import io.github.kerneldroid.hyperflow.system.AnimationScaleController
 import io.github.kerneldroid.hyperflow.system.AppLanguage
 import io.github.kerneldroid.hyperflow.system.AppLocaleManager
@@ -351,6 +352,7 @@ fun HyperFlowRootScreen(viewModel: HyperFlowViewModel) {
                         contentPadding = innerPadding
                     )
                     HyperFlowSubPage.SYSTEM -> SystemSubScreen(
+                        config = config,
                         snapshot = snapshot,
                         safetyStatus = safetyStatus,
                         viewModel = viewModel,
@@ -796,6 +798,12 @@ private fun NavBarSubScreen(
                         onCheckedChange = { viewModel.setHideGestureLine(it) }
                     )
                 }
+                ArrowPreference(
+                    title = stringResource(R.string.nav_open_hyperos_settings_title),
+                    summary = stringResource(R.string.nav_open_hyperos_settings_summary),
+                    startAction = { PrefIcon(HyperFlowIcons.NavigationBarRounded) },
+                    onClick = { HyperOsDiagnostics.openHyperOsNavigationSettings(context) }
+                )
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -889,6 +897,12 @@ private fun GesturesSubScreen(
                     summary = stringResource(R.string.edge_bottom_pill_summary),
                     checked = config.showBottomPill,
                     onCheckedChange = { viewModel.setShowBottomPill(it) }
+                )
+                SwitchPreference(
+                    title = stringResource(R.string.edge_passthrough_title),
+                    summary = stringResource(R.string.edge_passthrough_summary),
+                    checked = config.edgeTouchPassthrough,
+                    onCheckedChange = { viewModel.setEdgeTouchPassthrough(it) }
                 )
                 SwitchPreference(
                     title = stringResource(R.string.auto_adapt_stock_title),
@@ -1140,8 +1154,6 @@ private fun AssistantSubScreen(
             stringResource(R.string.cts_status_need_assistant)
         CircleToSearchAvailability.GOOGLE_NOT_INSTALLED ->
             stringResource(R.string.cts_status_no_google)
-        CircleToSearchAvailability.NOT_SUPPORTED ->
-            stringResource(R.string.cts_status_unsupported)
     }
     val ctsStatusColor = when (cts.availability) {
         CircleToSearchAvailability.READY_SYSTEM,
@@ -1406,6 +1418,7 @@ private fun SettingsOverviewTab(
 
 @Composable
 private fun SystemSubScreen(
+    config: HyperFlowConfig,
     snapshot: HyperOsStateSnapshot,
     safetyStatus: SafetyStatusSnapshot,
     viewModel: HyperFlowViewModel,
@@ -1549,10 +1562,23 @@ private fun SystemSubScreen(
                         )
                     }
                 }
-                Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                SwitchPreference(
+                    title = stringResource(R.string.tile_banking_mode_title),
+                    summary = stringResource(R.string.tile_banking_mode_summary),
+                    checked = config.tileBankingMode,
+                    onCheckedChange = { viewModel.setTileBankingMode(it) }
+                )
+                Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
                     TextButton(
                         text = stringResource(R.string.safety_emergency_restore),
                         onClick = { viewModel.emergencyRestoreSystemNav() },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                    TextButton(
+                        text = stringResource(R.string.safety_clean_uninstall),
+                        onClick = { viewModel.cleanUninstallPrep() },
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -1566,6 +1592,15 @@ private fun SystemSubScreen(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    DiagnosticRow(
+                        label = stringResource(R.string.diag_a11y_state),
+                        value = when (snapshot.accessibilityState) {
+                            AccessibilityServiceState.RUNNING -> stringResource(R.string.diag_a11y_running)
+                            AccessibilityServiceState.BOUND_NOT_RUNNING -> stringResource(R.string.diag_a11y_bound)
+                            AccessibilityServiceState.ENABLED_IN_SETTINGS_BUT_DEAD -> stringResource(R.string.diag_a11y_dead)
+                            AccessibilityServiceState.DISABLED -> stringResource(R.string.diag_a11y_disabled)
+                        }
+                    )
                     DiagnosticRow(
                         label = stringResource(R.string.diag_default_home),
                         value = snapshot.defaultHomePackage ?: stringResource(R.string.launcher_unknown)
@@ -1599,6 +1634,16 @@ private fun SystemSubScreen(
                     TextButton(
                         text = stringResource(R.string.diag_refresh),
                         onClick = { viewModel.refreshSystemState() },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    TextButton(
+                        text = stringResource(R.string.diag_copy_report),
+                        onClick = {
+                            val report = viewModel.buildDiagnosticReport()
+                            val cm = context.getSystemService(ClipboardManager::class.java)
+                            cm?.setPrimaryClip(ClipData.newPlainText("HyperFlow Diagnostics", report))
+                            Toast.makeText(context, R.string.diag_report_copied, Toast.LENGTH_SHORT).show()
+                        },
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -1684,6 +1729,12 @@ private fun AboutScreen(
                     DiagnosticRow(
                         label = stringResource(R.string.about_backend_title),
                         value = snapshot.privilegeBackendName
+                    )
+                    HorizontalDivider()
+                    Text(
+                        text = stringResource(R.string.about_clean_room_credits),
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                     )
                     DiagnosticRow(
                         label = stringResource(R.string.about_license_title),

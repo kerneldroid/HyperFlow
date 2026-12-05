@@ -105,7 +105,9 @@ data class HyperFlowConfig(
     val animStyle: WindowAnimStyle = WindowAnimStyle.HYPER_SPRING,
     val animDurationMs: Int = 250,
     val animCornerRadiusDp: Int = 28,
-    val autoAdaptStockLauncher: Boolean = true
+    val autoAdaptStockLauncher: Boolean = true,
+    val edgeTouchPassthrough: Boolean = true,
+    val tileBankingMode: Boolean = false
 ) {
     /**
      * In HyperOS 0dp FSG mode, hide the system gesture line whenever HyperFlow renders its own
@@ -155,7 +157,9 @@ class HyperFlowPreferences(private val context: Context) {
             animStyle = WindowAnimStyle.fromId(prefs[KEY_ANIM_STYLE]),
             animDurationMs = (prefs[KEY_ANIM_DURATION_MS] ?: 250).coerceIn(140, 450),
             animCornerRadiusDp = (prefs[KEY_ANIM_CORNER_RADIUS_DP] ?: 28).coerceIn(0, 48),
-            autoAdaptStockLauncher = prefs[KEY_AUTO_ADAPT_STOCK] ?: true
+            autoAdaptStockLauncher = prefs[KEY_AUTO_ADAPT_STOCK] ?: true,
+            edgeTouchPassthrough = prefs[KEY_EDGE_TOUCH_PASSTHROUGH] ?: true,
+            tileBankingMode = prefs[KEY_TILE_BANKING_MODE] ?: false
         )
     }
 
@@ -195,6 +199,8 @@ class HyperFlowPreferences(private val context: Context) {
     suspend fun setAnimDurationMs(ms: Int) = update { it[KEY_ANIM_DURATION_MS] = ms.coerceIn(140, 450) }
     suspend fun setAnimCornerRadiusDp(dp: Int) = update { it[KEY_ANIM_CORNER_RADIUS_DP] = dp.coerceIn(0, 48) }
     suspend fun setAutoAdaptStockLauncher(value: Boolean) = update { it[KEY_AUTO_ADAPT_STOCK] = value }
+    suspend fun setEdgeTouchPassthrough(value: Boolean) = update { it[KEY_EDGE_TOUCH_PASSTHROUGH] = value }
+    suspend fun setTileBankingMode(value: Boolean) = update { it[KEY_TILE_BANKING_MODE] = value }
 
     private suspend fun update(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
         context.hyperFlowDataStore.edit(block)
@@ -237,5 +243,7 @@ class HyperFlowPreferences(private val context: Context) {
         private val KEY_ANIM_DURATION_MS = intPreferencesKey("anim_duration_ms")
         private val KEY_ANIM_CORNER_RADIUS_DP = intPreferencesKey("anim_corner_radius_dp")
         private val KEY_AUTO_ADAPT_STOCK = booleanPreferencesKey("auto_adapt_stock_launcher")
+        private val KEY_EDGE_TOUCH_PASSTHROUGH = booleanPreferencesKey("edge_touch_passthrough")
+        private val KEY_TILE_BANKING_MODE = booleanPreferencesKey("tile_banking_mode")
     }
 }

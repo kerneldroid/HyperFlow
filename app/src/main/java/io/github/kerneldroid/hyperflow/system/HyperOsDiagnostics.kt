@@ -7,9 +7,12 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import android.view.accessibility.AccessibilityManager
+import io.github.kerneldroid.hyperflow.BuildConfig
+import io.github.kerneldroid.hyperflow.data.HyperFlowConfig
 import io.github.kerneldroid.hyperflow.service.HyperFlowAccessibilityService
 import io.github.kerneldroid.hyperflow.shizuku.ShizukuNavController
 import io.github.kerneldroid.hyperflow.shizuku.ShizukuStatus
@@ -20,12 +23,18 @@ data class LauncherAppInfo(
     val activityName: String
 )
 
+enum class AccessibilityServiceState {
+    RUNNING,
+    BOUND_NOT_RUNNING,
+    ENABLED_IN_SETTINGS_BUT_DEAD,
+    DISABLED
+}
+
 enum class CircleToSearchAvailability {
     READY_SYSTEM,
     READY_HELPER,
     NEEDS_DEFAULT_ASSISTANT,
-    GOOGLE_NOT_INSTALLED,
-    NOT_SUPPORTED
+    GOOGLE_NOT_INSTALLED
 }
 
 data class CircleToSearchStatus(
@@ -43,6 +52,11 @@ data class HyperOsStateSnapshot(
     val navigationMode: Int?,
     val hideGestureLine: Int?,
     val accessibilityEnabled: Boolean,
+    val accessibilityState: AccessibilityServiceState = if (accessibilityEnabled) {
+        AccessibilityServiceState.RUNNING
+    } else {
+        AccessibilityServiceState.DISABLED
+    },
     val writeSecureSettingsGranted: Boolean,
     val batteryOptimizationIgnored: Boolean,
     val shizukuStatus: ShizukuStatus,
@@ -99,9 +113,7 @@ object HyperOsDiagnostics {
             !googleInstalled && !mictsInstalled -> CircleToSearchAvailability.GOOGLE_NOT_INSTALLED
             mictsInstalled && googleIsDefault -> CircleToSearchAvailability.READY_HELPER
             !googleIsDefault -> CircleToSearchAvailability.NEEDS_DEFAULT_ASSISTANT
-            hasFeature -> CircleToSearchAvailability.READY_SYSTEM
-            googleInstalled -> CircleToSearchAvailability.READY_SYSTEM
-            else -> CircleToSearchAvailability.NOT_SUPPORTED
+            else -> CircleToSearchAvailability.READY_SYSTEM
         }
 
         return CircleToSearchStatus(
@@ -133,6 +145,17 @@ object HyperOsDiagnostics {
             .sortedBy { it.label.lowercase() }
     }
 
+    fun getAllInstalledHomePackages(context: Context): Set<String> {
+        val pm = context.packageManager
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+        return runCatching {
+            pm.queryIntentActivities(intent, PackageManager.MATCH_ALL)
+                .mapNotNull { it.activityInfo?.packageName }
+                .filter { it.isNotBlank() && it != "android" }
+                .toSet()
+        }.getOrDefault(STOCK_HYPEROS_LAUNCHERS)
+    }
+
     fun getDefaultHome(context: Context): Pair<String?, String?> {
         val pm = context.packageManager
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
@@ -143,41 +166,94 @@ object HyperOsDiagnostics {
         return pkg to label
     }
 
-    fun isAccessibilityServiceEnabled(context: Context): Boolean {
+    /**
+     * Three-level Accessibility service verification:
+     * 1. Live in-process flag (HyperFlowAccessibilityService.isRunning)
+     * 2. AccessibilityManager bound enabled services list
+     * 3. Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES string
+     */
+    fun readAccessibilityState(context: Context): AccessibilityServiceState {
         val expected = ComponentName(context, HyperFlowAccessibilityService::class.java)
+        val isLive = HyperFlowAccessibilityService.isRunning
+
         val am = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
-        val enabledServices = am?.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
-        if (enabledServices != null && enabledServices.any {
+        val boundInManager = am?.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
+            ?.any {
                 it.resolveInfo?.serviceInfo?.let { si ->
                     si.packageName == expected.packageName && si.name == expected.className
                 } == true
-            }
-        ) {
-            return true
-        }
-        val flat = Settings.Secure.getString(
-            context.contentResolver,
-            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-        ) ?: return false
-        return flat.split(':').any { entry ->
+            } == true
+
+        val flat = runCatching {
+            Settings.Secure.getString(
+                context.contentResolver,
+                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+            )
+        }.getOrNull().orEmpty()
+        val presentInSettings = flat.split(':').any { entry ->
             ComponentName.unflattenFromString(entry) == expected
+        }
+
+        return when {
+            isLive && (boundInManager || presentInSettings) -> AccessibilityServiceState.RUNNING
+            boundInManager -> AccessibilityServiceState.BOUND_NOT_RUNNING
+            presentInSettings -> AccessibilityServiceState.ENABLED_IN_SETTINGS_BUT_DEAD
+            else -> AccessibilityServiceState.DISABLED
         }
     }
 
+    fun isAccessibilityServiceEnabled(context: Context): Boolean {
+        val state = readAccessibilityState(context)
+        return state == AccessibilityServiceState.RUNNING ||
+            state == AccessibilityServiceState.BOUND_NOT_RUNNING
+    }
+
     fun tryRestoreAccessibilityService(context: Context): Boolean {
+        return setAccessibilityServiceEnabledSync(context, enabled = true)
+    }
+
+    fun setAccessibilityServiceEnabledSync(context: Context, enabled: Boolean): Boolean {
         if (!hasWriteSecureSettings(context)) return false
         return runCatching {
             val cr = context.contentResolver
             val component = ComponentName(context, HyperFlowAccessibilityService::class.java).flattenToString()
             val existing = Settings.Secure.getString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
             val entries = existing.split(':').filter { it.isNotBlank() }.toMutableList()
-            if (entries.none { it.equals(component, ignoreCase = true) }) {
-                entries.add(component)
+            if (enabled) {
+                if (entries.none { it.equals(component, ignoreCase = true) }) {
+                    entries.add(component)
+                }
+                Settings.Secure.putString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, entries.joinToString(":"))
+                Settings.Secure.putInt(cr, Settings.Secure.ACCESSIBILITY_ENABLED, 1)
+            } else {
+                entries.removeAll { it.equals(component, ignoreCase = true) }
+                Settings.Secure.putString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, entries.joinToString(":"))
             }
-            Settings.Secure.putString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, entries.joinToString(":"))
-            Settings.Secure.putInt(cr, Settings.Secure.ACCESSIBILITY_ENABLED, 1)
             true
         }.getOrDefault(false)
+    }
+
+    suspend fun setAccessibilityServiceEnabled(context: Context, enabled: Boolean): Boolean {
+        if (setAccessibilityServiceEnabledSync(context, enabled)) return true
+        if (ShizukuNavController.getStatus() != ShizukuStatus.AUTHORIZED) return false
+        val component = ComponentName(context, HyperFlowAccessibilityService::class.java).flattenToString()
+        val existing = runCatching {
+            Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
+        }.getOrNull().orEmpty()
+        val entries = existing.split(':').filter { it.isNotBlank() }.toMutableList()
+        if (enabled) {
+            if (entries.none { it.equals(component, ignoreCase = true) }) entries.add(component)
+        } else {
+            entries.removeAll { it.equals(component, ignoreCase = true) }
+        }
+        val joined = entries.joinToString(":")
+        val cmd = if (enabled) {
+            "settings put secure enabled_accessibility_services '$joined'; settings put secure accessibility_enabled 1"
+        } else {
+            "settings put secure enabled_accessibility_services '$joined'"
+        }
+        val res = ShizukuNavController.runShellExitCode(context, cmd)
+        return res.isSuccess && res.getOrNull() == 0
     }
 
     fun hasWriteSecureSettings(context: Context): Boolean {
@@ -196,19 +272,52 @@ object HyperOsDiagnostics {
         val forceFsg = runCatching { Settings.Global.getInt(cr, "force_fsg_nav_bar") }.getOrNull()
         val navMode = runCatching { Settings.Secure.getInt(cr, "navigation_mode") }.getOrNull()
         val hideLine = runCatching { Settings.Global.getInt(cr, "hide_gesture_line") }.getOrNull()
+        val a11yState = readAccessibilityState(context)
         return HyperOsStateSnapshot(
             defaultHomePackage = homePkg,
             defaultHomeLabel = homeLabel,
             forceFsgNavBar = forceFsg,
             navigationMode = navMode,
             hideGestureLine = hideLine,
-            accessibilityEnabled = isAccessibilityServiceEnabled(context),
+            accessibilityEnabled = a11yState == AccessibilityServiceState.RUNNING ||
+                a11yState == AccessibilityServiceState.BOUND_NOT_RUNNING,
+            accessibilityState = a11yState,
             writeSecureSettingsGranted = hasWriteSecureSettings(context),
             batteryOptimizationIgnored = isIgnoringBatteryOptimizations(context),
             shizukuStatus = ShizukuNavController.getStatus(),
             privilegeBackendName = getPrivilegeBackendName(context),
             circleToSearch = readCircleToSearchStatus(context)
         )
+    }
+
+    fun buildDiagnosticReportMarkdown(
+        context: Context,
+        config: HyperFlowConfig,
+        snapshot: HyperOsStateSnapshot,
+        safety: SafetyStatusSnapshot,
+        remoteTransitionsReady: Boolean
+    ): String {
+        val homeState = StockHomeFilter.detectDefaultHomeState(context)
+        return buildString {
+            appendLine("## HyperFlow Diagnostic Report")
+            appendLine("- **App**: v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+            appendLine("- **Device / OS**: ${Build.MANUFACTURER} ${Build.MODEL} / Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
+            appendLine("- **Default Home**: ${snapshot.defaultHomePackage ?: "unknown"} ($homeState)")
+            appendLine("- **Target Launcher**: ${config.targetLauncherPackage.ifBlank { "unset" }}")
+            appendLine("- **Mode / Strategy**: ${config.bypassMode.id} / ${config.navHideStrategy.id}")
+            appendLine("- **Accessibility State**: ${snapshot.accessibilityState.name} (isRunning=${HyperFlowAccessibilityService.isRunning})")
+            appendLine("- **Privileges**: ${snapshot.privilegeBackendName}=${snapshot.shizukuStatus.name}, WRITE_SECURE_SETTINGS=${snapshot.writeSecureSettingsGranted}")
+            appendLine("- **Nav Keys**: force_fsg_nav_bar=${snapshot.forceFsgNavBar}, navigation_mode=${snapshot.navigationMode}, hide_gesture_line=${snapshot.hideGestureLine}")
+            appendLine("- **Circle to Search**: ${snapshot.circleToSearch.availability.name}")
+            appendLine("- **RemoteTransition Engine**: enabled=${config.shellAnimationsEnabled}, ready=$remoteTransitionsReady")
+            appendLine("- **SafetyGuard**: safeMode=${safety.safeModeTripped}, recentCrashes=${safety.recentCrashCount}")
+            if (safety.remoteTransitionBlockedReason.isNotBlank()) {
+                appendLine("- **RemoteTransition Error**: `${safety.remoteTransitionBlockedReason}`")
+            }
+            if (safety.lastErrorSummary.isNotBlank()) {
+                appendLine("- **Last Recorded Fault**: `${safety.lastErrorSummary}`")
+            }
+        }
     }
 
     fun launchTargetLauncher(context: Context, packageName: String): Boolean {
@@ -257,6 +366,26 @@ object HyperOsDiagnostics {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         runCatching { context.startActivity(intent) }
+    }
+
+    fun openHyperOsNavigationSettings(context: Context) {
+        val miuiNav = Intent("com.miui.home.action.navigation_bar_type_settings").apply {
+            setPackage("com.miui.home")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val openedMiui = runCatching { context.startActivity(miuiNav); true }.getOrDefault(false)
+        if (!openedMiui) {
+            val aospNav = Intent("com.android.settings.NAVIGATION_MODE_SETTINGS").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            val openedAosp = runCatching { context.startActivity(aospNav); true }.getOrDefault(false)
+            if (!openedAosp) {
+                val fallback = Intent(Settings.ACTION_SETTINGS).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                runCatching { context.startActivity(fallback) }
+            }
+        }
     }
 
     fun openDefaultAssistantSettings(context: Context) {

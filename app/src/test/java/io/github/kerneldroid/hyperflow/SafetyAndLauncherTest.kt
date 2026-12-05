@@ -3,8 +3,11 @@ package io.github.kerneldroid.hyperflow
 import android.content.pm.ApplicationInfo
 import io.github.kerneldroid.hyperflow.data.HyperFlowConfig
 import io.github.kerneldroid.hyperflow.data.NavHideStrategy
+import io.github.kerneldroid.hyperflow.service.HyperFlowAccessibilityService
 import io.github.kerneldroid.hyperflow.system.CrashCircuitBreaker
 import io.github.kerneldroid.hyperflow.system.HomeLauncherState
+import io.github.kerneldroid.hyperflow.system.NavBarGuard
+import io.github.kerneldroid.hyperflow.system.RecentAppTracker
 import io.github.kerneldroid.hyperflow.system.StockHomeFilter
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -99,5 +102,36 @@ class SafetyAndLauncherTest {
 
         val aospInsetWithPill = zeroInsetWithPill.copy(navHideStrategy = NavHideStrategy.AOSP_GESTURAL_INSET)
         assertFalse(aospInsetWithPill.effectiveHideSystemGestureLine)
+    }
+
+    @Test
+    fun navBarGuardExpectedForceFsgMatchesFallbackWithoutShizuku() {
+        assertEquals(0, NavBarGuard.expectedForceFsgValue(NavHideStrategy.AOSP_GESTURAL_INSET, hasShizuku = true))
+        assertEquals(1, NavBarGuard.expectedForceFsgValue(NavHideStrategy.AOSP_GESTURAL_INSET, hasShizuku = false))
+        assertEquals(1, NavBarGuard.expectedForceFsgValue(NavHideStrategy.HYPEROS_FSG_ZERO_INSET, hasShizuku = true))
+        assertEquals(1, NavBarGuard.expectedForceFsgValue(NavHideStrategy.HYPEROS_FSG_ZERO_INSET, hasShizuku = false))
+    }
+
+    @Test
+    fun packageNameSanitizerBlocksShellInjection() {
+        assertTrue(HyperFlowAccessibilityService.isSafePackageName("org.telegram.messenger"))
+        assertTrue(HyperFlowAccessibilityService.isSafePackageName("com.example.app_1"))
+        assertFalse(HyperFlowAccessibilityService.isSafePackageName("com.bad;rm -rf /"))
+        assertFalse(HyperFlowAccessibilityService.isSafePackageName("com.bad\$(id)"))
+        assertFalse(HyperFlowAccessibilityService.isSafePackageName(""))
+    }
+
+    @Test
+    fun recentAppTrackerEvictsShortTransientPopupsAndAllLaunchers() {
+        val tracker = RecentAppTracker(selfPackage = "io.github.kerneldroid.hyperflow", minDwellMs = 800L)
+        val launchers = setOf("app.lawnchair.nightly", "com.teslacoilsw.launcher")
+        tracker.recordForegroundPackage("com.app.one", "app.lawnchair.nightly", 1000L, launchers)
+        tracker.recordForegroundPackage("com.teslacoilsw.launcher", "app.lawnchair.nightly", 2500L, launchers)
+        tracker.recordForegroundPackage("com.app.two", "app.lawnchair.nightly", 3000L, launchers)
+        // Brief 200ms 2FA popup that shouldn't stay in history once user returns
+        tracker.recordForegroundPackage("com.transient.otp", "app.lawnchair.nightly", 5000L, launchers)
+        tracker.recordForegroundPackage("com.app.two", "app.lawnchair.nightly", 5200L, launchers)
+
+        assertEquals(listOf("com.app.two", "com.app.one"), tracker.snapshot())
     }
 }
