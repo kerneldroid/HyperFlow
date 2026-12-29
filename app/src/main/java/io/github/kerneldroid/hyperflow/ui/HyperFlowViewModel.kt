@@ -158,6 +158,21 @@ class HyperFlowViewModel(application: Application) : AndroidViewModel(applicatio
     fun setEdgeRightBack(v: Boolean) = viewModelScope.launch { prefs.setEdgeRightBack(v) }
     fun setEdgeSideHoldRecents(v: Boolean) = viewModelScope.launch { prefs.setEdgeSideHoldRecents(v) }
     fun setEdgeBottomNav(v: Boolean) = viewModelScope.launch { prefs.setEdgeBottomNav(v) }
+    fun setReserveBottomCenter(v: Boolean) = viewModelScope.launch {
+        val cfg = prefs.configFlow.first()
+        prefs.setReserveBottomCenter(v)
+        if (cfg.enabled && cfg.bypassMode == BypassMode.EDGE_GESTURES) {
+            launch(Dispatchers.IO) {
+                NavBarGuard.applyFullScreenGestures(
+                    app,
+                    cfg.navHideStrategy,
+                    cfg.copy(reserveBottomCenter = v).effectiveHideSystemGestureLine,
+                    force = true
+                )
+                _snapshot.value = HyperOsDiagnostics.readSnapshot(app)
+            }
+        }
+    }
     fun setEdgeQuickSwitch(v: Boolean) = viewModelScope.launch { prefs.setEdgeQuickSwitch(v) }
     fun setEdgeCornerAssistant(v: Boolean) = viewModelScope.launch {
         prefs.setEdgeCornerAssistant(v)

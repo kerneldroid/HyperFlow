@@ -872,6 +872,12 @@ private fun GesturesSubScreen(
                     onCheckedChange = { viewModel.setEdgeBottomNav(it) }
                 )
                 SwitchPreference(
+                    title = stringResource(R.string.edge_reserve_center_title),
+                    summary = stringResource(R.string.edge_reserve_center_summary),
+                    checked = config.reserveBottomCenter,
+                    onCheckedChange = { viewModel.setReserveBottomCenter(it) }
+                )
+                SwitchPreference(
                     title = stringResource(R.string.edge_quick_switch_title),
                     checked = config.edgeQuickSwitch,
                     onCheckedChange = { viewModel.setEdgeQuickSwitch(it) }

@@ -273,4 +273,6 @@
     <string name="diag_a11y_disabled">Отключён</string>
     <string name="about_clean_room_credits">Чистая реализация под Apache-2.0. Спасибо сообществу и проекту HyperGesture за исследования навигации HyperOS и UX-идеи (проброс тапов, режим «Банки» на плитке, поддержка Screen Pinning). GPL-код не используется и не заимствован.</string>
 
+    <string name="edge_reserve_center_title">Свободная центральная зона</string>
+    <string name="edge_reserve_center_summary">Средние 40 процентов нижней области остаются для системных жестов, например удержания и двойного касания. Удержание и индикатор HyperFlow недоступны. Для жестов Xiaomi используйте HyperOS FSG и отключите исправление отступа клавиатуры.</string>
 </resources>

@@ -107,15 +107,16 @@ data class HyperFlowConfig(
     val animCornerRadiusDp: Int = 28,
     val autoAdaptStockLauncher: Boolean = true,
     val edgeTouchPassthrough: Boolean = true,
-    val tileBankingMode: Boolean = false
+    val tileBankingMode: Boolean = false,
+    val reserveBottomCenter: Boolean = false
 ) {
     /**
      * In HyperOS 0dp FSG mode, hide the system gesture line whenever HyperFlow renders its own
      * bottom pill so two stacked gesture pills can never appear simultaneously.
      */
     val effectiveHideSystemGestureLine: Boolean
-        get() = hideGestureLine ||
-            (navHideStrategy == NavHideStrategy.HYPEROS_FSG_ZERO_INSET && edgeBottomNav && showBottomPill)
+        get() = !reserveBottomCenter && (hideGestureLine ||
+            (navHideStrategy == NavHideStrategy.HYPEROS_FSG_ZERO_INSET && edgeBottomNav && showBottomPill))
 }
 
 class HyperFlowPreferences(private val context: Context) {
@@ -159,7 +160,8 @@ class HyperFlowPreferences(private val context: Context) {
             animCornerRadiusDp = (prefs[KEY_ANIM_CORNER_RADIUS_DP] ?: 28).coerceIn(0, 48),
             autoAdaptStockLauncher = prefs[KEY_AUTO_ADAPT_STOCK] ?: true,
             edgeTouchPassthrough = prefs[KEY_EDGE_TOUCH_PASSTHROUGH] ?: true,
-            tileBankingMode = prefs[KEY_TILE_BANKING_MODE] ?: false
+            tileBankingMode = prefs[KEY_TILE_BANKING_MODE] ?: false,
+            reserveBottomCenter = prefs[KEY_RESERVE_BOTTOM_CENTER] ?: false
         )
     }
 
@@ -174,6 +176,7 @@ class HyperFlowPreferences(private val context: Context) {
     suspend fun setEdgeLeftBack(value: Boolean) = update { it[KEY_EDGE_LEFT_BACK] = value }
     suspend fun setEdgeRightBack(value: Boolean) = update { it[KEY_EDGE_RIGHT_BACK] = value }
     suspend fun setEdgeSideHoldRecents(value: Boolean) = update { it[KEY_EDGE_SIDE_HOLD_RECENTS] = value }
+    suspend fun setReserveBottomCenter(value: Boolean) = update { it[KEY_RESERVE_BOTTOM_CENTER] = value }
     suspend fun setEdgeBottomNav(value: Boolean) = update { it[KEY_EDGE_BOTTOM_NAV] = value }
     suspend fun setEdgeQuickSwitch(value: Boolean) = update { it[KEY_EDGE_QUICK_SWITCH] = value }
     suspend fun setEdgeCornerAssistant(value: Boolean) = update { it[KEY_EDGE_CORNER_ASSISTANT] = value }
@@ -219,6 +222,7 @@ class HyperFlowPreferences(private val context: Context) {
         private val KEY_EDGE_RIGHT_BACK = booleanPreferencesKey("edge_right_back")
         private val KEY_EDGE_SIDE_HOLD_RECENTS = booleanPreferencesKey("edge_side_hold_recents")
         private val KEY_EDGE_BOTTOM_NAV = booleanPreferencesKey("edge_bottom_nav")
+        private val KEY_RESERVE_BOTTOM_CENTER = booleanPreferencesKey("reserve_bottom_center")
         private val KEY_EDGE_QUICK_SWITCH = booleanPreferencesKey("edge_quick_switch")
         private val KEY_EDGE_CORNER_ASSISTANT = booleanPreferencesKey("edge_corner_assistant")
         private val KEY_CTS_ENABLED = booleanPreferencesKey("cts_enabled")

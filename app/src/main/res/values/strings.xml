@@ -273,4 +273,6 @@
     <string name="diag_a11y_disabled">Disabled</string>
     <string name="about_clean_room_credits">Clean-room Apache-2.0 implementation. Thanks to HyperGesture and the community for HyperOS navigation research and UX ideas (touch passthrough, banking tile toggle, screen-pinning handling). No GPL code is used or adapted.</string>
 
+    <string name="edge_reserve_center_title">Reserve bottom center</string>
+    <string name="edge_reserve_center_summary">Leaves the middle 40 percent for native gestures such as assistant hold and double tap. HyperFlow bottom hold and custom pill are unavailable. For Xiaomi gestures, use HyperOS FSG and disable the keyboard gap fix.</string>
 </resources>

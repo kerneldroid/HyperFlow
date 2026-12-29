@@ -60,7 +60,8 @@ class EdgeGestureOverlayManager(
 
     private var leftView: EdgeSwipeView? = null
     private var rightView: EdgeSwipeView? = null
-    private var bottomView: BottomSwipeView? = null
+    private val bottomViews = mutableListOf<BottomSwipeView>()
+    private var expectedBottomViews = 0
     private var visualOverlay: GestureVisualOverlayView? = null
 
     private var currentConfig: HyperFlowConfig = HyperFlowConfig()
@@ -74,10 +75,12 @@ class EdgeGestureOverlayManager(
     }
 
     fun hasAttachedOverlays(): Boolean {
-        val views = listOfNotNull(leftView, rightView, bottomView, visualOverlay)
-        return views.isNotEmpty() && views.all { it.isAttachedToWindow }
+        val views = listOfNotNull(leftView, rightView, visualOverlay) + bottomViews
+        return bottomViews.size == expectedBottomViews && views.isNotEmpty() &&
+            views.all { it.isAttachedToWindow }
     }
 
+    @SuppressLint("RtlHardcoded") // Bottom strips use physical screen coordinates.
     fun update(config: HyperFlowConfig, active: Boolean) {
         currentConfig = config
         detachAll()
@@ -100,6 +103,7 @@ class EdgeGestureOverlayManager(
         // Only draw HyperFlow's custom bottom pill when the system nav bar is in 0dp FSG mode
         // AND the system gesture line is actually hidden — guaranteeing zero duplicate pills.
         val drawBottomPill = config.edgeBottomNav &&
+            !config.reserveBottomCenter &&
             config.showBottomPill &&
             systemBarHidden &&
             systemLineHidden
@@ -188,37 +192,50 @@ class EdgeGestureOverlayManager(
             } else {
                 (screenWidth - cornerExclusionPx * 2).coerceAtLeast((140 * density).toInt())
             }
-            val view = BottomSwipeView(
-                context = service,
-                debugHighlight = config.showTouchZonesDebug
-            )
-            val lp = createTouchStripParams(
-                width = bottomWindowWidth,
-                height = bottomHeightPx,
-                gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL,
-                yOffset = 0
-            )
-            runCatching {
-                windowManager.addView(view, lp)
-                bottomView = view
+            fun attachBottomStrip(width: Int, gravity: Int, xOffset: Int = 0) {
+                val view = BottomSwipeView(service, config.showTouchZonesDebug)
+                val lp = createTouchStripParams(width, bottomHeightPx, Gravity.BOTTOM or gravity, 0)
+                lp.x = xOffset
+                expectedBottomViews++
+                runCatching {
+                    windowManager.addView(view, lp)
+                    bottomViews.add(view)
+                }
+            }
+
+            if (config.reserveBottomCenter) {
+                // A physical gap preserves native touch streams; rejecting ACTION_DOWN in a
+                // full-width overlay cannot hand a long press or double tap back to SystemUI.
+                val inset = if (allowCornerSwipe) 0 else cornerExclusionPx
+                val width = GestureTouchClassifier.computeReservedCenterStripWidthPx(screenWidth, inset)
+                if (width > 0) {
+                    attachBottomStrip(width, Gravity.LEFT, inset)
+                    attachBottomStrip(width, Gravity.RIGHT, inset)
+                }
+            } else {
+                attachBottomStrip(bottomWindowWidth, Gravity.CENTER_HORIZONTAL)
             }
         }
     }
 
     fun detachAll() {
         mainHandler.removeCallbacksAndMessages(null)
+        passthroughRestoreRunnable = null
+        passthroughInFlight = false
+        unpinRestoreRunnable = null
         leftView?.cancelPending()
         rightView?.cancelPending()
         visualOverlay?.cancelAllAnimations()
-        bottomView?.cancelPending()
-        listOf(leftView, rightView, bottomView, visualOverlay).forEach { view ->
-            if (view != null && (view.isAttachedToWindow || view.windowToken != null)) {
+        bottomViews.forEach { it.cancelPending() }
+        (listOfNotNull(leftView, rightView, visualOverlay) + bottomViews).forEach { view ->
+            if (view.isAttachedToWindow || view.windowToken != null) {
                 runCatching { windowManager.removeViewImmediate(view) }
             }
         }
         leftView = null
         rightView = null
-        bottomView = null
+        bottomViews.clear()
+        expectedBottomViews = 0
         visualOverlay = null
     }
 
@@ -249,19 +266,24 @@ class EdgeGestureOverlayManager(
         }
     }
 
-    private fun setTouchStripsTouchable(touchable: Boolean) {
-        listOfNotNull(leftView, rightView, bottomView).forEach { view ->
-            if (!view.isAttachedToWindow) return@forEach
-            val lp = view.layoutParams as? WindowManager.LayoutParams ?: return@forEach
-            val nextFlags = if (touchable) {
-                lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
-            } else {
-                lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-            }
-            if (lp.flags != nextFlags) {
-                lp.flags = nextFlags
-                runCatching { windowManager.updateViewLayout(view, lp) }
-            }
+    private fun setStripTouchable(view: View, touchable: Boolean) {
+        if (!view.isAttachedToWindow) return
+        val lp = view.layoutParams as? WindowManager.LayoutParams ?: return
+        val nextFlags = if (touchable) {
+            lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+        } else {
+            lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        }
+        if (lp.flags != nextFlags) {
+            lp.flags = nextFlags
+            runCatching { windowManager.updateViewLayout(view, lp) }
+        }
+    }
+
+    private fun syncTouchStripFlags() {
+        listOfNotNull(leftView, rightView).forEach { setStripTouchable(it, !passthroughInFlight) }
+        bottomViews.forEach {
+            setStripTouchable(it, !passthroughInFlight && unpinRestoreRunnable == null)
         }
     }
 
@@ -274,12 +296,14 @@ class EdgeGestureOverlayManager(
         if (!currentConfig.edgeTouchPassthrough || passthroughInFlight) return
         if (rawX < 0f || rawY < 0f) return
         passthroughInFlight = true
-        setTouchStripsTouchable(false)
+        syncTouchStripFlags()
 
-        val restore = Runnable {
+        lateinit var restore: Runnable
+        restore = Runnable {
+            if (passthroughRestoreRunnable !== restore) return@Runnable
             passthroughRestoreRunnable = null
             passthroughInFlight = false
-            setTouchStripsTouchable(true)
+            syncTouchStripFlags()
         }
         passthroughRestoreRunnable = restore
         mainHandler.postDelayed(restore, 600L)
@@ -313,21 +337,14 @@ class EdgeGestureOverlayManager(
     }
 
     fun temporarilyDisableBottomTouchForUnpin(durationMs: Long = 4000L) {
-        val bv = bottomView ?: return
-        if (!bv.isAttachedToWindow) return
-        val lp = bv.layoutParams as? WindowManager.LayoutParams ?: return
+        if (bottomViews.isEmpty()) return
         unpinRestoreRunnable?.let { mainHandler.removeCallbacks(it) }
-        lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-        runCatching { windowManager.updateViewLayout(bv, lp) }
         val restore = Runnable {
             unpinRestoreRunnable = null
-            val currentBv = bottomView ?: return@Runnable
-            if (!currentBv.isAttachedToWindow) return@Runnable
-            val curLp = currentBv.layoutParams as? WindowManager.LayoutParams ?: return@Runnable
-            curLp.flags = curLp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
-            runCatching { windowManager.updateViewLayout(currentBv, curLp) }
+            syncTouchStripFlags()
         }
         unpinRestoreRunnable = restore
+        syncTouchStripFlags()
         mainHandler.postDelayed(restore, durationMs)
     }
 
@@ -718,6 +735,7 @@ class EdgeGestureOverlayManager(
 
                     val inCenterBand = startX in (screenWidth * 0.30f)..(screenWidth * 0.70f)
                     if (inCenterBand &&
+                        !currentConfig.reserveBottomCenter &&
                         currentConfig.circleToSearchEnabled &&
                         currentConfig.circleToSearchBinding == CircleToSearchBinding.BOTTOM_HOLD
                     ) {

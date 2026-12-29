@@ -10,6 +10,10 @@
 - **Landscape Guard:** Requires a second upward swipe within 2 seconds in landscape orientation to prevent accidental exits in games or full-screen video.
 - **AOD & Lockscreen Suppression:** Overlays detach automatically on `ACTION_SCREEN_OFF` and re-attach with a smooth entrance animation after unlock.
 
+## Reserve the bottom center
+
+Enable **Reserve bottom center** in Edge Gestures to leave the middle 40% of the bottom edge free of HyperFlow touch windows. Home, Recents and quick switch remain available from the two outer strips; corner gestures retain their existing setting. The native gesture line is requested visible, and HyperFlow's custom pill and bottom-center hold are suspended. To use Xiaomi-specific assistant gestures, select HyperOS FSG and disable the keyboard gap fix. Native gesture availability depends on the ROM and system navigation configuration. Disable the option to restore the previous layout.
+
 ## Circle to Search
 
 HyperFlow supports triggering Pixel-style Circle to Search via three configurable gestures:

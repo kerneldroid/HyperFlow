@@ -273,4 +273,6 @@
     <string name="diag_a11y_disabled">已关闭</string>
     <string name="about_clean_room_credits">Apache-2.0 纯净实现。感谢 HyperGesture 及社区对 HyperOS 导航机制的研究与 UX 思路（点击穿透、磁贴银行模式、屏幕固定兼容）。未包含或改编任何 GPL 代码。</string>
 
+    <string name="edge_reserve_center_title">保留底部中央区域</string>
+    <string name="edge_reserve_center_summary">底部中央百分之四十留给系统手势（如长按和双击唤醒助手）。HyperFlow 底部长按和自定义手势条不可用。使用小米手势时，请选择 HyperOS FSG 并关闭键盘间隙修复。</string>
 </resources>

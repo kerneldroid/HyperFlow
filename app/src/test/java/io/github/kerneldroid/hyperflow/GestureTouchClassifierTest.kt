@@ -95,6 +95,17 @@ class GestureTouchClassifierTest {
     }
 
     @Test
+    fun reservedCenterKeepsNativeGapWithAndWithoutCornerGestures() {
+        assertEquals(324, GestureTouchClassifier.computeReservedCenterStripWidthPx(1080, 0))
+        assertEquals(184, GestureTouchClassifier.computeReservedCenterStripWidthPx(1080, 140))
+        assertEquals(324, GestureTouchClassifier.computeReservedCenterStripWidthPx(1081, 0))
+        assertEquals(720, GestureTouchClassifier.computeReservedCenterStripWidthPx(2400, 0))
+        assertEquals(0, GestureTouchClassifier.computeReservedCenterStripWidthPx(100, 40))
+        assertEquals(0, GestureTouchClassifier.computeReservedCenterStripWidthPx(0, 0))
+        assertEquals(30, GestureTouchClassifier.computeReservedCenterStripWidthPx(100, -1))
+    }
+
+    @Test
     fun bottomIntentRejectsCornerTouchesWhenCornerCtsDisabled() {
         val exclusion = GestureTouchClassifier.computeBottomCornerExclusionPx(1080, 3f)
         val intent = GestureTouchClassifier.classifyBottomIntent(

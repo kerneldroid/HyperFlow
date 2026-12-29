@@ -26,6 +26,16 @@ class HyperFlowConfigEnumTest {
     }
 
     @Test
+    fun reservedCenterKeepsSystemLineVisibleWithoutChangingSavedPreferences() {
+        val config = HyperFlowConfig(navHideStrategy = NavHideStrategy.HYPEROS_FSG_ZERO_INSET)
+        assertTrue(config.effectiveHideSystemGestureLine)
+        assertFalse(config.copy(reserveBottomCenter = true).effectiveHideSystemGestureLine)
+        assertFalse(config.copy(reserveBottomCenter = true, hideGestureLine = true).effectiveHideSystemGestureLine)
+        assertTrue(config.copy(reserveBottomCenter = false, hideGestureLine = true).effectiveHideSystemGestureLine)
+        assertFalse(HyperFlowConfig().reserveBottomCenter)
+    }
+
+    @Test
     fun verifiesSafeConfigDefaults() {
         val cfg = HyperFlowConfig()
         assertTrue(cfg.enabled)

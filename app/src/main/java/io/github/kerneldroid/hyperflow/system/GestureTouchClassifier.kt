@@ -37,6 +37,13 @@ object GestureTouchClassifier {
         return max(minDpPx, ratioPx).coerceAtMost((screenWidthPx * 0.24f).toInt())
     }
 
+    /** Width of each physical bottom strip, leaving at least the middle 40% untouched. */
+    fun computeReservedCenterStripWidthPx(screenWidthPx: Int, cornerInsetPx: Int): Int {
+        if (screenWidthPx <= 0) return 0
+        val outerBoundary = (screenWidthPx.toLong() * 3 / 10).toInt()
+        return (outerBoundary - cornerInsetPx.coerceAtLeast(0)).coerceAtLeast(0)
+    }
+
     fun computeSideTopClearancePx(screenHeightPx: Int, density: Float): Int {
         val minDpPx = (88f * density).toInt()
         val ratioPx = (screenHeightPx * 0.12f).toInt()
